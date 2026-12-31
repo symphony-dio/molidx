@@ -22,7 +22,7 @@ import kotlin.math.min
 internal object CubismBackend {
     const val available = true
 
-    fun load(context: Context, model: String): PetRenderer {
+    fun load(context: Context, model: String): CoreRenderer {
         val builtin = BuiltinModel.fromKey(model)
         if (builtin != null) {
             fun asset(name: String) = context.assets.open(name).use { it.readBytes() }
@@ -32,36 +32,47 @@ internal object CubismBackend {
             val maxPixels = if (builtin == BuiltinModel.JASMINE) 16L * 1024 * 1024 else 8L * 1024 * 1024
             return create(asset(refs.getString("Moc")), names, maxPixels, ::asset)
         }
-        require(model.startsWith("pet-") && File(model).name == model)
-        return ModelArchive(File(context.filesDir, model)).use { zip ->
-            create(zip.read(zip.moc), zip.textures) { zip.read(it) }
+        checkExternalName(model)
+        return skinStep("无法读取模型包，请重新选择完整的 ZIP 文件。") {
+            ModelArchive(File(context.filesDir, model)).use { zip ->
+                create(zip.read(zip.moc), zip.textures) { zip.read(it) }
+            }
         }
     }
 
     private fun create(
         bytes: ByteArray, names: List<String>, maxPixels: Long = 8L * 1024 * 1024,
         read: (String) -> ByteArray,
-    ): PetRenderer {
-        require(Live2DCubismCore.hasMocConsistency(bytes))
-        val moc = requireNotNull(CubismMoc.instantiate(bytes))
+    ): CoreRenderer {
+        val moc = skinStep("MOC3 文件损坏或版本不兼容，请用兼容的 Cubism 版本重新导出。") {
+            require(Live2DCubismCore.hasMocConsistency(bytes))
+            requireNotNull(CubismMoc.instantiate(bytes))
+        }
         var model: CubismModel? = null
+        val textures = mutableListOf<Bitmap>()
         try {
-            val instance = requireNotNull(moc.instantiateModel())
+            val instance = skinStep("无法实例化模型，请检查 MOC3 版本并重新导出。") {
+                requireNotNull(moc.instantiateModel())
+            }
             model = instance
             var pixels = 0L
-            val textures = names.map { name ->
-                val data = read(name)
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
-                require(bounds.outMimeType == "image/png" && bounds.outWidth in 1..4096 && bounds.outHeight in 1..4096)
-                pixels += bounds.outWidth.toLong() * bounds.outHeight
-                require(pixels <= maxPixels)
-                requireNotNull(BitmapFactory.decodeByteArray(data, 0, data.size))
+            skinStep("纹理无法解码或过大，请使用边长不超过 4096 的 PNG，总像素不超过 $maxPixels。") {
+                for (name in names) {
+                    val data = read(name)
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
+                    require(bounds.outMimeType == "image/png" && bounds.outWidth in 1..4096 && bounds.outHeight in 1..4096)
+                    pixels += bounds.outWidth.toLong() * bounds.outHeight
+                    require(pixels <= maxPixels)
+                    textures += requireNotNull(BitmapFactory.decodeByteArray(data, 0, data.size))
+                }
             }
-            return CorePet(moc, instance, textures)
+            return skinStep("模型结构不兼容，请检查默认可见网格、纹理索引与遮罩，使用普通混合并关闭离屏绘制。") {
+                CorePet(moc, instance, textures)
+            }
         } catch (e: Throwable) {
-            model?.close()
-            moc.close()
+            textures.forEach { it.recycle() }
+            try { model?.close() } finally { moc.close() }
             throw e
         }
     }
@@ -70,11 +81,12 @@ internal object CubismBackend {
 private class CorePet(
     private val moc: CubismMoc,
     private val model: CubismModel,
-    textures: List<Bitmap>,
-) : PetRenderer {
+    private val textures: List<Bitmap>,
+) : CoreRenderer {
     private val controls = model.parameterViews.mapNotNull { parameter ->
         Control.entries.find { it.name == parameter.id }?.let { it to parameter }
     }
+    override val supportedControls = controls.map { it.first }.toSet()
     private val meshes = model.drawableViews
     init {
         require(meshes.size in 1..512 && model.offscreenRenderingViews.isEmpty())
@@ -159,7 +171,8 @@ private class CorePet(
     }
 
     override fun close() {
-        model.close()
-        moc.close()
+        // The view may still have a display list referring to buffer. Only textures are software-only.
+        textures.forEach { it.recycle() }
+        try { model.close() } finally { moc.close() }
     }
 }

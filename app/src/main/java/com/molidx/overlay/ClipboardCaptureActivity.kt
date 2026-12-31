@@ -1,5 +1,6 @@
 package com.molidx.overlay
 
+import com.molidx.ui.bi
 import android.app.Activity
 import android.content.ClipboardManager
 import android.graphics.Color
@@ -54,7 +55,7 @@ class ClipboardCaptureActivity : Activity() {
                 bus.lastSelectionTime = System.currentTimeMillis()
                 bus.emit(AppBus.Event.ExplainRequest(term, null))
             } else {
-                bus.emit(AppBus.Event.Toast("选中的文字太长，请选短一点（30 字以内）"))
+                bus.emit(AppBus.Event.Toast(bi("选中的文字太长，请选短一点（30 字以内）", "Select 30 characters or fewer.")))
             }
             finish()
             return
@@ -64,7 +65,7 @@ class ClipboardCaptureActivity : Activity() {
         } else {
             handled = true
             MainApp.container(this).bus.emit(
-                AppBus.Event.Toast("读取剪贴板失败，请手动复制选中文字后再试"),
+                AppBus.Event.Toast(bi("读取剪贴板失败，请手动复制选中文字后再试", "Clipboard unavailable. Copy the text and try again.")),
             )
             finish()
         }

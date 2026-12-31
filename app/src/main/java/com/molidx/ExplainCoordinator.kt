@@ -1,6 +1,9 @@
 package com.molidx
 
 import com.molidx.data.ChatMessage
+import com.molidx.data.ChatSession
+import com.molidx.data.ModelProfile
+import com.molidx.data.Settings
 import com.molidx.data.ChatStore
 import com.molidx.data.PersonaStore
 import com.molidx.capture.OcrEngine
@@ -10,6 +13,9 @@ import com.molidx.overlay.DropletMode
 import com.molidx.shared.ApiProtocol
 import com.molidx.shared.Card
 import com.molidx.shared.ChatClient
+import com.molidx.shared.CHAT_FORMAT_SUFFIX
+import com.molidx.shared.ChatContext
+import com.molidx.ui.bi
 import com.molidx.shared.DeepSeekClient
 import com.molidx.shared.Prompts
 import com.molidx.shared.SolveAgent
@@ -27,6 +33,17 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicLong
 
+internal data class ChatRoute(val profile: ModelProfile, val effort: String)
+
+/** Resolve exactly one saved profile. Never send an existing conversation to a replacement provider implicitly. */
+internal fun resolveChatRoute(s: Settings, session: ChatSession, event: AppBus.Event.PetSend): ChatRoute? {
+    if (event.sessionId != null && event.sessionId != session.id) return null
+    val id = event.modelProfileId ?: session.modelProfileId ?: s.defaultProfileId
+    val profile = s.modelProfiles.singleOrNull { it.id == id && id.isNotBlank() } ?: return null
+    val thinking = event.thinkingMode ?: session.thinkingMode ?: s.thinkingMode
+    return ChatRoute(profile, Prompts.resolveThinking(thinking, solve = false))
+}
+
 /** 查词的每个终态都要替换浮窗中的“正在识别”，不把识别器异常当成空白图片。 */
 internal suspend fun wordLookupResult(
     cachedText: String?,
@@ -40,13 +57,13 @@ internal suspend fun wordLookupResult(
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
-        return failure("本地文字识别失败，请重新框选后重试")
+        return failure(bi("本地文字识别失败，请重新框选后重试", "Text recognition failed. Select the area again."))
     }
     val text = lines.joinToString("\n")
-    if (text.isBlank()) return failure("未识别到选区文字，试试框选更清晰的文字")
+    if (text.isBlank()) return failure(bi("未识别到选区文字，试试框选更清晰的文字", "No text detected. Select a clearer area."))
 
     val terms = WordRanker.rankFromLines(lines, 8, lines.flatMap(segment))
-    if (terms.isEmpty()) return failure("已识别到文字，但没有可查询的词，请框选正文或单个词语")
+    if (terms.isEmpty()) return failure(bi("已识别到文字，但没有可查询的词，请框选正文或单个词语", "No terms found. Select a word or a passage."))
     return AppBus.Event.WordCandidates(terms, text)
 }
 
@@ -74,7 +91,7 @@ class ExplainCoordinator(
             bus.events.collect { event ->
                 when (event) {
                     is AppBus.Event.ExplainRequest -> scope.launch { handleExplain(event.term, event.contextText, event.sense) }
-                    is AppBus.Event.PetSend -> scope.launch { handlePetSend(event.text, event.mode, event.sessionId) }
+                    is AppBus.Event.PetSend -> scope.launch { handlePetSend(event) }
                     is AppBus.Event.DropletChosen -> {
                         // 新一次框选/点选会作废上一次 OCR/解题任务，避免旧选区的候选词覆盖新选区结果
                         val generation = dropletGeneration.incrementAndGet()
@@ -98,7 +115,7 @@ class ExplainCoordinator(
         if (term == "__REQUEST_CAPTURE_PERMISSION__" || term.isBlank()) return
         val s = settings.current()
         val result = DeepSeekClient.explain(
-            apiKey = settings.apiKey(),
+            apiKey = settings.profileKey(s.defaultProfileId),
             term = term,
             context = contextText,
             sense = sense,
@@ -121,39 +138,64 @@ class ExplainCoordinator(
     }
 
     /** 桌宠多轮对话：注入当前 DIY 人格，把用户与助手消息都落盘到本地会话 */
-    private suspend fun handlePetSend(text: String, mode: String, sessionId: String?) {
+    private suspend fun handlePetSend(event: AppBus.Event.PetSend) {
+        val text = event.text
         if (text.isBlank()) return
+        val mode = event.mode
+        fun fail(message: String, id: String?) {
+            bus.emit(AppBus.Event.PetReply(message, false, mode, id))
+            bus.emit(AppBus.Event.Toast(message))
+        }
         chatMutex.withLock {
             val s = settings.current()
-            val persona = personas.find(s.activePersonaId) ?: personas.all().first()
-            val session = chats.activeOrDefault(sessionId ?: bus.activeSessionId.value)
-            bus.setActiveSession(session.id)
-
-            chats.append(session.id, ChatMessage(role = "user", content = text, mode = mode, personaId = persona.id))
-            val history = chats.session(session.id)?.messages?.takeLast(20)?.map {
-                ChatClient.Msg(it.role, it.content)
-            } ?: emptyList()
-
-            bus.emit(AppBus.Event.PetReply("茉莉正在想…", true, mode))
+            val session = if (event.sessionId != null) {
+                chats.session(event.sessionId) ?: return@withLock fail(bi("会话已删除，请新建对话", "Chat deleted. Start a new chat."), event.sessionId)
+            } else {
+                chats.activeOrDefault(bus.activeSessionId.value).also { bus.setActiveSession(it.id) }
+            }
+            val route = resolveChatRoute(s, session, event)
+                ?: return@withLock fail(bi("请为当前对话选择有效的模型配置", "Choose a valid model profile for this chat."), session.id)
+            val profile = route.profile
+            val key = settings.profileKey(profile.id)
+            if (settings.validateApiKey(key) != null) {
+                return@withLock fail(bi("此配置的密钥不可用，请在设置中重新添加", "Invalid key. Add the profile again in Settings."), session.id)
+            }
+            val persona = personas.find(event.personaId ?: s.activePersonaId) ?: personas.all().first()
+            val system = persona.systemPrompt + CHAT_FORMAT_SUFFIX
+            // Use the same budget as the composer, including the selected model and the exact prompt.
+            val context = ChatContext(session.messages, system, event.contextK ?: s.contextK, profile.contextTokens, profile.allowFullContext)
+            val usage = context.usage(text)
+            if (usage.tooLong) return@withLock fail(bi(
+                "当前输入和人格提示已超过可用上下文，请缩短输入或调整配置。",
+                "The input and persona exceed the available context. Shorten the message or adjust your settings.",
+            ), session.id)
+            val history = context.request(text)
+            chats.appendIfPresent(session.id, ChatMessage(
+                role = "user", content = text, mode = mode, personaId = persona.id,
+            )) ?: return@withLock fail(bi("会话已删除，请新建对话", "Chat deleted. Start a new chat."), session.id)
+            if (usage.omitted > 0) bus.emit(AppBus.Event.Toast(bi(
+                "本次未发送最早的 ${usage.omitted} 条消息，本地记录仍保留。",
+                "${usage.omitted} earlier messages were left out of this request. Local history is unchanged.",
+            )))
+            bus.emit(AppBus.Event.PetReply("", true, mode, session.id, loading = true))
             val result = ChatClient.chat(
-                apiKey = settings.apiKey(),
-                model = s.model,
-                systemPrompt = persona.systemPrompt + CHAT_FORMAT_SUFFIX,
+                apiKey = key,
+                model = profile.model,
+                systemPrompt = system,
                 history = history,
-                apiBase = s.apiBase,
-                protocol = ApiProtocol.fromId(s.apiProtocol),
-                reasoningEffort = Prompts.resolveThinking(s.thinkingMode, false),
-                onDelta = { partial -> bus.emit(AppBus.Event.PetDelta(partial, mode)) },
+                apiBase = profile.apiBase,
+                protocol = ApiProtocol.fromId(profile.apiProtocol),
+                reasoningEffort = route.effort,
+                onDelta = { partial -> bus.emit(AppBus.Event.PetDelta(partial, mode, session.id)) },
             )
             when (result) {
                 is ChatClient.Result.Ok -> {
-                    chats.append(session.id, ChatMessage(role = "assistant", content = result.text, mode = mode, personaId = persona.id))
-                    bus.emit(AppBus.Event.PetReply(result.text, true, mode))
+                    chats.appendIfPresent(session.id, ChatMessage(
+                        role = "assistant", content = result.text, mode = mode, personaId = persona.id,
+                    ))
+                    bus.emit(AppBus.Event.PetReply(result.text, true, mode, session.id))
                 }
-                is ChatClient.Result.Err -> {
-                    bus.emit(AppBus.Event.PetReply(result.message, false, mode))
-                    bus.emit(AppBus.Event.Toast(result.message))
-                }
+                is ChatClient.Result.Err -> fail(result.message, session.id)
             }
         }
     }
@@ -189,7 +231,7 @@ class ExplainCoordinator(
                     scope.async(Dispatchers.IO) { ocrFullText(event.bitmap) }
                 } else null
                 val result = SolveAgent.solve(
-                    apiKey = settings.apiKey(),
+                    apiKey = settings.profileKey(s.defaultProfileId),
                     model = s.model,
                     visionModel = visionModel,
                     bitmap = event.bitmap,
@@ -219,11 +261,6 @@ class ExplainCoordinator(
                 }
             }
         }
-    }
-
-    private companion object {
-        /** 桌宠聊天同样要求模型输出可渲染的公式，避免聊天里出现原始 LaTeX/$$ 文本 */
-        const val CHAT_FORMAT_SUFFIX = "\n\n排版要求：数学公式统一用 $$...$$ 包裹（行内公式也用 $$...$$），不要输出 Markdown 代码块、** 加粗、ASCII 字符画或 \\begin / \\end 环境。"
     }
 
     /** 评分并写回 SM-2 复习状态 */

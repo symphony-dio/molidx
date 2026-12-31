@@ -3,15 +3,20 @@ package com.molidx.data
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.UUID
 
 /**
  * DIY 人格设定：用户可在 App 内自定义桌宠对话的身份、语气与答题风格。
- * systemPrompt 会作为多轮对话的 system 角色注入模型；预设人格不可删除但可复制编辑。
+ * systemPrompt 会作为多轮对话的 system 角色注入模型；预设可编辑、可还原，不可删除。
  */
 data class Persona(
     val id: String = UUID.randomUUID().toString(),
@@ -22,6 +27,7 @@ data class Persona(
 
 object PresetPersonas {
     const val DEFAULT_ID = "preset_jasmine"
+    fun original(id: String): Persona? = all.firstOrNull { it.id == id }
 
     val all: List<Persona> = listOf(
         Persona(
@@ -61,55 +67,85 @@ object PresetPersonas {
     )
 }
 
-/** 人格本地持久化（Mutex 串行化，与 CardStore 一致） */
-class PersonaStore(context: android.content.Context) {
-    private val file = File(context.filesDir, "personas.json")
+/** 预设只保存本地覆盖值，旧版自定义人格文件保持独立。 */
+class PersonaStore internal constructor(directory: File) {
+    constructor(context: android.content.Context) : this(context.filesDir)
+
+    private val custom = File(directory, "personas.json")
+    private val overrides = File(directory, "persona-overrides.json")
     private val gson = Gson()
     private val mutex = Mutex()
     private val listType = object : TypeToken<List<Persona>>() {}.type
+    private val _revision = MutableStateFlow(0L)
+    internal val revision = _revision.asStateFlow()
+
+    private fun allLocked(): List<Persona> {
+        val edits = readOrEmpty(overrides).associateBy { it.id }
+        return PresetPersonas.all.map { edits[it.id] ?: it } + readOrEmpty(custom)
+    }
 
     suspend fun all(): List<Persona> = withContext(Dispatchers.IO) {
-        mutex.withLock { PresetPersonas.all + loadCustomLocked() }
+        mutex.withLock { allLocked() }
     }
 
     suspend fun find(id: String): Persona? = withContext(Dispatchers.IO) {
         mutex.withLock {
-            PresetPersonas.all.firstOrNull { it.id == id } ?: loadCustomLocked().firstOrNull { it.id == id }
+            val original = PresetPersonas.original(id)
+            readOrEmpty(if (original != null) overrides else custom).firstOrNull { it.id == id } ?: original
         }
     }
 
-    suspend fun saveCustom(persona: Persona): Persona = withContext(Dispatchers.IO) {
+    suspend fun save(persona: Persona): Persona = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val list = loadCustomLocked().toMutableList()
-            val idx = list.indexOfFirst { it.id == persona.id }
-            val final = persona.copy(builtin = false)
-            if (idx >= 0) list[idx] = final else list.add(final)
-            saveLocked(list)
-            final
+            val original = PresetPersonas.original(persona.id)
+            require(persona.builtin == (original != null))
+            require(persona.id.isNotBlank() && persona.name.isNotBlank() && persona.systemPrompt.isNotBlank())
+            val item = persona.copy(name = persona.name.trim())
+            val file = if (item.builtin) overrides else custom
+            val list = readLocked(file).toMutableList()
+            val index = list.indexOfFirst { it.id == item.id }
+            when {
+                item == original -> list.removeAll { it.id == item.id }
+                index >= 0 -> list[index] = item
+                else -> list.add(item)
+            }
+            saveLocked(file, list)
+            item
         }
     }
+
+    suspend fun restorePreset(id: String) = save(requireNotNull(PresetPersonas.original(id)))
 
     suspend fun deleteCustom(id: String) = withContext(Dispatchers.IO) {
-        mutex.withLock {
-            saveLocked(loadCustomLocked().filterNot { it.id == id })
-        }
+        require(PresetPersonas.original(id) == null)
+        mutex.withLock { saveLocked(custom, readLocked(custom).filterNot { it.id == id }) }
     }
 
-    private fun loadCustomLocked(): List<Persona> {
+    // Keep the UI usable if a file is unreadable, but never overwrite it from an empty fallback.
+    private fun readOrEmpty(file: File): List<Persona> = try {
+        readLocked(file)
+    } catch (_: IOException) {
+        emptyList()
+    }
+
+    private fun readLocked(file: File): List<Persona> {
         if (!file.exists()) return emptyList()
-        return try {
-            gson.fromJson<List<Persona>>(file.readText(Charsets.UTF_8), listType) ?: emptyList()
-        } catch (_: Exception) {
-            emptyList()
+        try {
+            val list = gson.fromJson<List<Persona>>(file.readText(Charsets.UTF_8), listType)
+            require(list != null && list.all {
+                it.id.isNotBlank() && it.name.isNotBlank() && it.systemPrompt.isNotBlank() &&
+                    it.builtin == (file == overrides) && it.builtin == (PresetPersonas.original(it.id) != null)
+            })
+            return list
+        } catch (e: RuntimeException) {
+            throw IOException("Invalid persona data", e)
         }
     }
 
-    private fun saveLocked(list: List<Persona>) {
-        val tmp = File(file.parentFile, "personas.json.tmp")
+    private fun saveLocked(file: File, list: List<Persona>) {
+        val tmp = File(file.parentFile, "${file.name}.tmp")
         tmp.writeText(gson.toJson(list), Charsets.UTF_8)
-        if (!tmp.renameTo(file)) {
-            tmp.copyTo(file, overwrite = true)
-            tmp.delete()
-        }
+        Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        _revision.value++
     }
 }

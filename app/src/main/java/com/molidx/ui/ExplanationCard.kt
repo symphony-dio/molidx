@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -54,13 +53,13 @@ fun ExplanationCard(
             }
             Spacer(Modifier.height(10.dp))
 
-            Section("大白话", card.plain)
-            Section("严谨定义", card.rigorous)
-            if (card.example.isNotBlank()) Section("举个栗子", card.example)
+            Section(bi("大白话", "In plain terms"), card.plain)
+            Section(bi("严谨定义", "Formal definition"), card.rigorous)
+            if (card.example.isNotBlank()) Section(bi("举个栗子", "Example"), card.example)
 
-            Links("相关义项", card.senses, onQueryTerm)
-            Links("先懂这些", card.prereq, onQueryTerm)
-            Links("可以继续探索", card.downstream, onQueryTerm)
+            Links(bi("相关义项", "Related meanings"), card.senses, onQueryTerm)
+            Links(bi("先懂这些", "Prerequisites"), card.prereq, onQueryTerm)
+            Links(bi("可以继续探索", "Explore further"), card.downstream, onQueryTerm)
 
             if (card.tags.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -69,16 +68,19 @@ fun ExplanationCard(
                 Spacer(Modifier.height(8.dp))
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = { if (isSaved) onUnsave(card) else onSave(card) },
                     colors = ButtonDefaults.buttonColors(containerColor = JasmineGreen),
-                ) { Text(if (isSaved) "已收藏 · 取消" else "收藏") }
-                OutlinedButton(onClick = { onAgain(card) }) { Text("再查一次") }
-                OutlinedButton(onClick = { onShare(card) }) { Text("分享卡") }
+                ) { Text(if (isSaved) bi("已收藏 · 取消", "Unsave") else bi("收藏", "Save")) }
+                OutlinedButton(onClick = { onAgain(card) }) { Text(bi("再查一次", "Look up again")) }
+                OutlinedButton(onClick = { onShare(card) }) { Text(bi("分享卡", "Share")) }
             }
             Spacer(Modifier.height(6.dp))
-            Text(Prompts.DISCLAIMER, fontSize = 11.sp, color = Color(0xFF8A9A93))
+            Text(
+                bi(Prompts.DISCLAIMER, "AI-generated explanation. Check it against authoritative sources."),
+                fontSize = 11.sp, color = Color(0xFF8A9A93),
+            )
         }
     }
 }

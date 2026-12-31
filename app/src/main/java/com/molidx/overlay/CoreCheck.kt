@@ -5,13 +5,28 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 
+/** Read the controls from the actual MOC, not the optional manifest groups. */
+internal interface CoreRenderer : PetRenderer {
+    val supportedControls: Set<Control>
+}
+
+internal const val PROBE_SIZE = 256
+
+internal inline fun <T> withProbeBitmap(block: (Bitmap) -> T): T {
+    val bitmap = Bitmap.createBitmap(PROBE_SIZE, PROBE_SIZE, Bitmap.Config.ARGB_8888)
+    return try { block(bitmap) } finally { bitmap.recycle() }
+}
+
+internal fun Bitmap.probePixels() = IntArray(width * height).also {
+    getPixels(it, 0, width, 0, 0, width, height)
+}
+
 /** Run off the UI thread. Check the actual Core renderer, never the automatic mesh fallback. */
-internal fun checkDewCore(context: Context): String {
-    val size = 256
-    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+internal fun checkDewCore(context: Context): String = withProbeBitmap { bitmap ->
+    val size = PROBE_SIZE
     val canvas = Canvas(bitmap)
     val params = PetParameters()
-    val renderer = requireNotNull(CubismBackend.load(context, "dew"))
+    val renderer = requireNotNull(CubismBackend.load(context, BuiltinModel.DEW.key))
     try {
         fun frame(eye: Float = 1f, mouth: Float = 0f, angle: Float = 0f): IntArray {
             params.values[Control.ParamEyeLOpen.ordinal] = eye
@@ -20,19 +35,18 @@ internal fun checkDewCore(context: Context): String {
             params.values[Control.ParamAngleX.ordinal] = angle
             bitmap.eraseColor(Color.TRANSPARENT)
             renderer.draw(canvas, size, size, 1f, params)
-            return IntArray(size * size).also { bitmap.getPixels(it, 0, size, 0, 0, size, size) }
+            return bitmap.probePixels()
         }
         val neutral = frame()
         verifyDewFrames(neutral, frame(eye = 0f), frame(mouth = 1f), frame(angle = 25f), frame())
-        return "通过：露铃完整居中，眨眼、口型、转头和复位均有画面响应。"
+        "通过：露铃完整居中，眨眼、口型、转头和复位均有画面响应。"
     } finally {
         renderer.close()
-        bitmap.recycle()
     }
 }
 
 internal fun verifyDewFrames(rest: IntArray, wink: IntArray, talk: IntArray, turn: IntArray, reset: IntArray) {
-    val size = 256
+    val size = PROBE_SIZE
     val visibleRange = (size * size / 6)..(size * size * 3 / 4)
     for (frame in listOf(rest, wink, talk, turn, reset)) {
         check(frame.size == size * size)

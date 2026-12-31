@@ -155,6 +155,26 @@
 			"Id": "ParamLift",
 			"GroupId": "",
 			"Name": "捧花"
+		},
+		{
+			"Id": "ParamJump",
+			"GroupId": "",
+			"Name": "蓄力 · 跳起"
+		},
+		{
+			"Id": "ParamReach",
+			"GroupId": "",
+			"Name": "向前 · 献花"
+		},
+		{
+			"Id": "ParamWave",
+			"GroupId": "",
+			"Name": "举手 · 摇手"
+		},
+		{
+			"Id": "ParamAdjust",
+			"GroupId": "",
+			"Name": "扶正 · 头花"
 		}
 	],
 	"ParameterGroups": [],

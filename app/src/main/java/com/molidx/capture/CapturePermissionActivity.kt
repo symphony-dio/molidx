@@ -1,5 +1,6 @@
 package com.molidx.capture
 
+import com.molidx.ui.bi
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
@@ -23,7 +24,7 @@ class CapturePermissionActivity : Activity() {
             launched = true
             runCatching { startActivityForResult(CaptureService.ensureIntent(this), REQ_CAPTURE) }
                 .onFailure {
-                    MainApp.container(this).bus.emit(AppBus.Event.Toast("无法发起截屏授权，请重试"))
+                    MainApp.container(this).bus.emit(AppBus.Event.Toast(bi("无法发起截屏授权，请重试", "Could not request capture permission. Try again.")))
                     finish()
                 }
         }
@@ -38,7 +39,7 @@ class CapturePermissionActivity : Activity() {
         if (resultCode == RESULT_OK && data != null) {
             CaptureService.submitAuthorization(this, resultCode, data, autoStartOnGrant)
         } else {
-            MainApp.container(this).bus.emit(AppBus.Event.Toast("已取消截屏授权"))
+            MainApp.container(this).bus.emit(AppBus.Event.Toast(bi("已取消截屏授权", "Screen capture cancelled.")))
             com.molidx.overlay.JasmineOverlayService.resetCaptureState()
         }
         finish()

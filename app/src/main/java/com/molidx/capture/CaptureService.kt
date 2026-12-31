@@ -1,5 +1,6 @@
 package com.molidx.capture
 
+import com.molidx.ui.bi
 import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.PendingIntent
@@ -104,11 +105,11 @@ class CaptureService : Service() {
                     // 用户是在双击茉莉花后授权的：直接进入框选，不用再双击一次
                     beginCrop()
                 } else {
-                    bus.emit(AppBus.Event.Toast("截屏权限已就绪，双击茉莉花开始框选"))
+                    bus.emit(AppBus.Event.Toast(bi("截屏权限已就绪，双击茉莉花开始框选", "Ready. Double-tap Jasmine to select an area.")))
                 }
             } else {
                 CaptureAuthorization.ready = false
-                bus.emit(AppBus.Event.Toast("截屏授权失败，请重试"))
+                bus.emit(AppBus.Event.Toast(bi("截屏授权失败，请重试", "Could not authorize capture. Try again.")))
                 com.molidx.overlay.JasmineOverlayService.resetCaptureState()
                 stopSelf()
             }
@@ -182,7 +183,7 @@ class CaptureService : Service() {
         try {
             val bitmap = withContext(Dispatchers.IO) { captureRegionBitmap(rect) }
             if (bitmap == null) {
-                bus.emit(AppBus.Event.Toast("截屏失败，请重试"))
+                bus.emit(AppBus.Event.Toast(bi("截屏失败，请重试", "Capture failed. Try again.")))
                 bus.emit(AppBus.Event.CaptureCancelled)
                 return
             }
@@ -191,7 +192,7 @@ class CaptureService : Service() {
             com.molidx.overlay.JasmineOverlayService.pendingOcr = null
             bus.emit(AppBus.Event.RegionCaptured(bitmap, null))
         } catch (e: Exception) {
-            bus.emit(AppBus.Event.Toast("截屏处理失败：${e.message ?: "请重试"}"))
+            bus.emit(AppBus.Event.Toast(bi("截屏处理失败：${e.message ?: "请重试"}", "Could not process the capture. Please try again.")))
             bus.emit(AppBus.Event.CaptureCancelled)
         } finally {
             if (!captureManager.hasAuthorization()) {
@@ -232,7 +233,7 @@ class CaptureService : Service() {
         )
         return NotificationCompat.Builder(this, MainApp.CHANNEL_CAPTURE)
             .setSmallIcon(R.drawable.ic_jasmine)
-            .setContentTitle(getString(R.string.capture_notification_title))
+            .setContentTitle(bi(getString(R.string.capture_notification_title), "Screen capture active"))
             .setContentIntent(pi)
             .setOngoing(true)
             .build()

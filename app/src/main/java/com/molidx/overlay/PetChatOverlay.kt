@@ -42,28 +42,47 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.molidx.data.ChatMessage
 import com.molidx.data.ChatSession
+import com.molidx.data.ModelProfile
 import com.molidx.data.ThemeDefaults
+import com.molidx.data.chatTitle
+import com.molidx.data.hasPlaceholderTitle
+import com.molidx.data.userMessageTime
+import com.molidx.shared.ContextUsage
+import com.molidx.shared.ContextWindow
+import com.molidx.ui.description
 import com.molidx.shared.Prompts
+import com.molidx.shared.formatTokens
+import com.molidx.ui.ChatSortControls
 import com.molidx.ui.MathRichText
 import com.molidx.ui.OverlayTypography
+import com.molidx.ui.bi
 import com.molidx.ui.blendColor
 import com.molidx.ui.panelBackground
+import com.molidx.ui.sessionLabel
+import com.molidx.ui.tr
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
+
+private enum class ChatPicker { MODEL, THINKING, USAGE }
 
 /**
  * 小茉莉的对话窗口：透明玻璃材质 + 对话消息流 + 表情包 + 圆角玻璃输入条。
@@ -77,10 +96,20 @@ fun PetChatPanel(
     busy: Boolean,
     streaming: String = "",
     thinkingMode: String = Prompts.THINKING_AUTO,
+    profiles: List<ModelProfile>,
+    selectedProfile: ModelProfile?,
+    contextK: Int,
+    usage: (String) -> ContextUsage,
+    ready: Boolean,
     darkMode: Boolean = false,
     sessions: List<ChatSession> = emptyList(),
     activeSessionId: String? = null,
-    onSend: (String) -> Unit,
+    chatSort: String,
+    chatAscending: Boolean,
+    onSort: (String, Boolean) -> Unit,
+    onRenameSession: (String, String) -> Unit,
+    onSend: (String) -> Boolean,
+    onPickProfile: (String) -> Unit,
     onCopyMessage: (String) -> Unit,
     onClose: () -> Unit,
     onSwitchPersona: () -> Unit,
@@ -109,18 +138,25 @@ fun PetChatPanel(
     val userBottom = if (darkMode) blendColor(accentBase, Color.White, 0.28f) else blendColor(accentBase, Color.White, 0.18f)
     val inputBg = if (darkMode) Color(0x26FFFFFF) else Color(0xB3FFFFFF)
     val chipBg = if (darkMode) Color(0x1FFFFFFF) else Color(0x14000000)
+    val warning = if (darkMode) Color(0xFFFFBE87) else Color(0xFF9B3E0A)
 
     val listState = rememberLazyListState()
-    LaunchedEffect(messages.size, streaming.length, busy) {
+    LaunchedEffect(activeSessionId, messages.size, streaming.length, busy) {
         val last = messages.size + if (busy) 1 else 0
         if (last > 0) runCatching { listState.animateScrollToItem(last - 1) }
     }
 
-    var input by remember { mutableStateOf("") }
+    var input by remember(activeSessionId) { mutableStateOf("") }
     var showEmoji by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
-    var showThinking by remember { mutableStateOf(false) }
-    val canSend = input.isNotBlank() && !busy
+    var picker by remember(activeSessionId) { mutableStateOf<ChatPicker?>(null) }
+    val draft = input.trim()
+    val estimate = remember(usage, draft) { usage(draft) }
+    val modelLimit = estimate.window.provider
+    val limited = estimate.window.reduced || estimate.window.unlocked
+    val canSend = ready && draft.isNotEmpty() && !estimate.tooLong && !busy && picker == null && !showHistory
+    // 键盘可能在重组前触发发送；只提交与用量估算相同的草稿。
+    val submit = { if (canSend && input.trim() == draft && onSend(draft)) input = "" }
     val emojis = listOf(
         "🥰", "😴", "🌸", "💗", "😳", "🎵", "✨", "🤔",
         "😆", "🥺", "🌼", "💤", "😊", "👋", "🫶", "🍃",
@@ -146,52 +182,16 @@ fun PetChatPanel(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(chipBg),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("✿", fontSize = 15.sp, color = accent)
+                Text(bi("✿ 茉莉", "✿ Jasmine"), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = accent, maxLines = 1)
+                Spacer(Modifier.width(6.dp))
+                Box(Modifier.weight(1f)) {
+                    Text(
+                        personaName, fontSize = 10.sp, color = sub, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.clip(RoundedCornerShape(50)).background(chipBg)
+                            .clickable { onSwitchPersona() }.padding(horizontal = 7.dp, vertical = 5.dp),
+                    )
                 }
-                Spacer(Modifier.width(8.dp))
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("茉莉", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = accent)
-                        Spacer(Modifier.width(7.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(chipBg)
-                                .clickable { onSwitchPersona() }
-                                .padding(horizontal = 9.dp, vertical = 3.dp),
-                        ) {
-                            Text(
-                                personaName,
-                                fontSize = 10.sp,
-                                color = sub,
-                                maxLines = 1,
-                            )
-                        }
-                        Spacer(Modifier.width(6.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(if (showThinking) accent.copy(alpha = 0.2f) else chipBg)
-                                .clickable { showThinking = !showThinking }
-                                .padding(horizontal = 8.dp, vertical = 3.dp),
-                        ) {
-                            Text(
-                                "思考: ${Prompts.thinkingLabel(thinkingMode)}",
-                                fontSize = 9.5.sp,
-                                color = sub,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                    Text("任意位置拖动 · 右下角缩放 · 点「思考」调强度", fontSize = 9.5.sp, color = sub.copy(alpha = 0.8f))
-                }
+                Spacer(Modifier.width(4.dp))
                 // 新对话
                 Box(
                     modifier = Modifier
@@ -227,28 +227,41 @@ fun PetChatPanel(
                     Text("×", fontSize = 18.sp, color = sub)
                 }
             }
-            if (showThinking) {
-                Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(6.dp))
+            // 独立一行，长模型名只挤占自己的宽度；完整名称在可滚动的面板中查看。
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val label = when {
+                    activeSessionId == null -> bi("载入会话…", "Loading…")
+                    selectedProfile != null -> "${selectedProfile.name} · ${selectedProfile.model}"
+                    profiles.isEmpty() -> bi("未添加配置", "No profiles")
+                    else -> bi("重新选择配置", "Reselect profile")
+                }
                 Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(50)).background(chipBg)
+                        .clickable(enabled = activeSessionId != null) { picker = ChatPicker.MODEL }
+                        .padding(horizontal = 9.dp, vertical = 7.dp),
                 ) {
-                    Prompts.THINKING_LEVELS.forEach { id ->
-                        val picked = id == thinkingMode
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(if (picked) accent.copy(alpha = 0.22f) else chipBg)
-                                .border(1.dp, if (picked) accent.copy(alpha = 0.6f) else Color.Transparent, RoundedCornerShape(50))
-                                .clickable { onPickThinking(id) }
-                                .padding(horizontal = 9.dp, vertical = 4.dp),
-                        ) {
-                            Text(Prompts.thinkingLabel(id), fontSize = 10.sp, color = if (picked) accent else sub)
-                        }
+                    Text(
+                        "${tr("模型")} ▾ $label", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = if (selectedProfile == null) accent else ink, modifier = Modifier.weight(1f),
+                    )
+                    if (selectedProfile != null) {
+                        Text(
+                            (if (limited) "⚠ " else " ") + (modelLimit?.let(::formatTokens) ?: bi("未知", "Unknown")),
+                            fontSize = 10.sp, color = if (limited) warning else sub, maxLines = 1,
+                        )
                     }
                 }
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "${bi("思考", "Think")} ▾ ${tr(Prompts.thinkingLabel(thinkingMode))}", fontSize = 11.sp, color = ink, maxLines = 1,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).background(chipBg)
+                        .clickable(enabled = activeSessionId != null) { picker = ChatPicker.THINKING }
+                        .padding(horizontal = 9.dp, vertical = 7.dp),
+                )
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
 
             // ---------- 消息流 ----------
             LazyColumn(
@@ -260,7 +273,10 @@ fun PetChatPanel(
                     item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
                             GlassBubble(
-                                text = "嗨～我是茉莉，抱着花来陪你啦。想聊点什么，或让我帮你解答什么问题？",
+                                text = bi(
+                                    "嗨～我是茉莉，抱着花来陪你啦。想聊点什么，或让我帮你解答什么问题？",
+                                    "Hi, I’m Jasmine! I brought you some flowers. Want to chat or ask me something?",
+                                ),
                                 color = ink,
                                 background = assistantBubble,
                                 edge = edge,
@@ -306,7 +322,7 @@ fun PetChatPanel(
                             // 独立于选区，避免把操作文字选进去；流式占位气泡不提供整条复制。
                             m.content.copyableText()?.let { original ->
                                 Text(
-                                    "复制整条", color = sub, fontSize = 11.sp,
+                                    bi("复制整条", "Copy message"), color = sub, fontSize = 11.sp,
                                     modifier = Modifier.clip(RoundedCornerShape(10.dp))
                                         .clickable { onCopyMessage(original) }
                                         .padding(horizontal = 9.dp, vertical = 5.dp),
@@ -333,7 +349,9 @@ fun PetChatPanel(
                     }
                 }
             }
-            Spacer(Modifier.height(8.dp))
+            if (activeSessionId != null) {
+                ChatUsageBar(estimate, accent, sub, warning) { picker = ChatPicker.USAGE }
+            }
 
             // ---------- 表情包面板 ----------
             if (showEmoji) {
@@ -385,13 +403,7 @@ fun PetChatPanel(
                     onValueChange = { input = it },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = {
-                        val t = input.trim()
-                        if (t.isNotEmpty() && !busy) {
-                            onSend(t)
-                            input = ""
-                        }
-                    }),
+                    keyboardActions = KeyboardActions(onSend = { submit() }),
                     textStyle = TextStyle(fontSize = 14.sp, color = ink),
                     cursorBrush = SolidColor(accent),
                     modifier = Modifier
@@ -404,7 +416,10 @@ fun PetChatPanel(
                     decorationBox = { inner ->
                         Box(contentAlignment = Alignment.CenterStart) {
                             if (input.isEmpty()) {
-                                Text("和茉莉说点什么…", fontSize = 13.sp, color = sub.copy(alpha = 0.85f))
+                                Text(
+                                    bi("和茉莉说点什么…", "Message Jasmine…"), fontSize = 13.sp,
+                                    color = sub.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
                             }
                             inner()
                         }
@@ -417,13 +432,7 @@ fun PetChatPanel(
                         .alpha(if (canSend) 1f else 0.45f)
                         .clip(CircleShape)
                         .background(Brush.linearGradient(listOf(accent, userBottom)))
-                        .clickable(enabled = canSend) {
-                            val t = input.trim()
-                            if (t.isNotEmpty()) {
-                                onSend(t)
-                                input = ""
-                            }
-                        },
+                        .clickable(enabled = canSend, onClick = submit),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text("↑", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
@@ -431,8 +440,87 @@ fun PetChatPanel(
             }
         }
 
+        val panel = picker
+        if (panel != null) {
+            Column(
+                Modifier.fillMaxSize().background(if (darkMode) Color(0xFF1A2C25) else Color.White)
+                    .pointerInput(Unit) {
+                        detectDragGestures { change, drag ->
+                            change.consume()
+                            onMoveBy(drag.x.roundToInt(), drag.y.roundToInt())
+                        }
+                    }.padding(14.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        when (panel) {
+                            ChatPicker.MODEL -> bi("本次对话 · 模型", "Chat model")
+                            ChatPicker.THINKING -> bi("本次对话 · 思考", "Chat reasoning")
+                            ChatPicker.USAGE -> bi("上下文用量", "Context usage")
+                        },
+                        modifier = Modifier.weight(1f), color = ink, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                    )
+                    Text(
+                        tr("返回"), fontSize = 12.sp, color = accent,
+                        modifier = Modifier.clip(RoundedCornerShape(50)).background(chipBg)
+                            .clickable { picker = null }.padding(horizontal = 12.dp, vertical = 7.dp),
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (panel == ChatPicker.USAGE) {
+                        item { ChatUsageDetails(estimate, ink, sub, warning) }
+                        return@LazyColumn
+                    }
+                    val model = panel == ChatPicker.MODEL
+                    item {
+                        val hint = when {
+                            !model -> bi("仅对当前会话生效，不更改默认档位。", "Only affects this chat. Your default stays the same.")
+                            profiles.isEmpty() -> bi("尚无可选模型，请先在应用设置中添加模型配置。", "Add a model profile in the app settings first.")
+                            else -> bi(
+                                "下次发送时，所选模型的服务商也会收到上下文范围内的历史消息，可能超过 20 条。",
+                                "Your next message will also send chat history that fits the context window to the selected provider. This may include more than 20 messages.",
+                            )
+                        }
+                        Text(hint, color = sub, fontSize = 11.sp, lineHeight = 16.sp)
+                    }
+                    if (model) {
+                        items(profiles, key = { it.id }) { profile ->
+                            val picked = selectedProfile?.id == profile.id
+                            Column(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                    .background(if (picked) accent.copy(alpha = 0.15f) else chipBg)
+                                    .clickable { onPickProfile(profile.id); picker = null }.padding(10.dp),
+                            ) {
+                                Text((if (picked) "✓ " else "") + profile.name, color = ink, fontSize = 13.sp)
+                                Text(profile.model, color = sub, fontSize = 11.sp)
+                                val window = ContextWindow(contextK, profile.contextTokens, profile.allowFullContext)
+                                Text(window.description(), fontSize = 11.sp,
+                                    color = if (window.reduced || window.unlocked) warning else sub)
+                            }
+                        }
+                    } else {
+                        items(Prompts.THINKING_LEVELS) { id ->
+                            val picked = thinkingMode == id
+                            Text(
+                                (if (picked) "✓ " else "") + tr(Prompts.thinkingHint(id)),
+                                color = ink, fontSize = 12.sp, lineHeight = 17.sp,
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                    .background(if (picked) accent.copy(alpha = 0.15f) else chipBg)
+                                    .clickable { onPickThinking(id); picker = null }.padding(10.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // ---------- 对话历史 / 数据管理（右上角按钮打开） ----------
         if (showHistory) {
+            val historyState = rememberLazyListState()
+            var editingId by remember { mutableStateOf<String?>(null) }
+            var titleDraft by remember { mutableStateOf(TextFieldValue()) }
+            LaunchedEffect(chatSort, chatAscending) { historyState.scrollToItem(0) }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -448,7 +536,7 @@ fun PetChatPanel(
             ) {
                 Column(Modifier.fillMaxSize()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("对话历史", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = accent, modifier = Modifier.weight(1f))
+                        Text(bi("对话历史", "History"), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = accent, modifier = Modifier.weight(1f))
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
@@ -459,7 +547,7 @@ fun PetChatPanel(
                                 }
                                 .padding(horizontal = 10.dp, vertical = 5.dp),
                         ) {
-                            Text("＋ 新对话", fontSize = 11.sp, color = accent, fontWeight = FontWeight.Bold)
+                            Text(bi("＋ 新对话", "＋ New chat"), fontSize = 11.sp, color = accent, fontWeight = FontWeight.Bold)
                         }
                     }
                     Spacer(Modifier.height(6.dp))
@@ -467,25 +555,37 @@ fun PetChatPanel(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("共 ${sessions.size} 个会话 · 数据仅保存在本机", fontSize = 10.sp, color = sub, modifier = Modifier.weight(1f))
+                        Text(bi("本机历史 · ${sessions.size} 个会话", "Local chats: ${sessions.size}"), fontSize = 10.sp, color = sub, modifier = Modifier.weight(1f))
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
                                 .clickable { onClearMessages() }
                                 .padding(horizontal = 6.dp, vertical = 4.dp),
                         ) {
-                            Text("清空当前", fontSize = 10.sp, color = sub)
+                            Text(bi("清空当前", "Clear current"), fontSize = 10.sp, color = sub)
                         }
                     }
+                    ChatSortControls(chatSort, chatAscending, onSort)
                     Spacer(Modifier.height(4.dp))
                     LazyColumn(
+                        state = historyState,
                         modifier = Modifier.fillMaxWidth().weight(1f),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         if (sessions.isEmpty()) {
-                            item { Text("还没有历史对话", fontSize = 12.sp, color = sub) }
+                            item { Text(bi("还没有历史对话", "No chat history yet"), fontSize = 12.sp, color = sub) }
                         }
                         items(sessions, key = { it.id }) { s ->
+                            if (editingId == s.id) {
+                                RenameChatRow(
+                                    draft = titleDraft,
+                                    onChange = { titleDraft = it },
+                                    onCancel = { editingId = null },
+                                    onSave = { title -> onRenameSession(s.id, title); editingId = null },
+                                    ink = ink, accent = accent, sub = sub, background = chipBg,
+                                )
+                                return@items
+                            }
                             val active = s.id == activeSessionId
                             Row(
                                 modifier = Modifier
@@ -501,25 +601,38 @@ fun PetChatPanel(
                             ) {
                                 Column(Modifier.weight(1f)) {
                                     Text(
-                                        (if (active) "● " else "") + s.title,
+                                        (if (active) "● " else "") + sessionLabel(s),
                                         fontSize = 12.5.sp,
                                         color = ink,
                                         fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                                         maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
+                                    val count = s.messages.size
+                                    val time = s.userMessageTime(chatSort)?.let(::formatSessionTime)
+                                    val amount = bi("$count 条", if (count == 1) "1 msg" else "$count msgs")
                                     Text(
-                                        "${s.messages.size} 条 · ${formatSessionTime(s.updatedAt)}",
+                                        if (time == null) amount else "$amount · $time",
                                         fontSize = 10.sp,
                                         color = sub,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     )
                                 }
+                                Text(
+                                    bi("改名", "Rename"), color = accent, fontSize = 10.sp,
+                                    modifier = Modifier.clip(RoundedCornerShape(50)).clickable {
+                                        val original = if (s.hasPlaceholderTitle) "" else s.title
+                                        titleDraft = TextFieldValue(original, TextRange(0, original.length))
+                                        editingId = s.id
+                                    }.padding(horizontal = 6.dp, vertical = 5.dp),
+                                )
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(50))
                                         .clickable { onDeleteSession(s.id) }
                                         .padding(horizontal = 7.dp, vertical = 5.dp),
                                 ) {
-                                    Text("删除", fontSize = 10.sp, color = sub.copy(alpha = 0.9f))
+                                    Text(tr("删除"), fontSize = 10.sp, color = sub.copy(alpha = 0.9f))
                                 }
                             }
                         }
@@ -533,7 +646,7 @@ fun PetChatPanel(
                                 .clickable { showHistory = false }
                                 .padding(horizontal = 14.dp, vertical = 6.dp),
                         ) {
-                            Text("返回对话", fontSize = 11.sp, color = accent)
+                            Text(bi("返回对话", "Back to chat"), fontSize = 11.sp, color = accent)
                         }
                     }
                 }
@@ -557,6 +670,57 @@ fun PetChatPanel(
         }
     }
     }
+}
+
+@Composable
+private fun RenameChatRow(
+    draft: TextFieldValue,
+    onChange: (TextFieldValue) -> Unit,
+    onCancel: () -> Unit,
+    onSave: (String) -> Unit,
+    ink: Color,
+    accent: Color,
+    sub: Color,
+    background: Color,
+) {
+    val focus = remember { FocusRequester() }
+    val title = chatTitle(draft.text)
+    val save = { if (title.isNotEmpty()) onSave(title) }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(background).padding(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicTextField(
+            value = draft,
+            onValueChange = { value ->
+                val text = value.text
+                if (text.codePointCount(0, text.length) <= 100) onChange(value)
+                else onChange(value.copy(text = text.substring(0, text.offsetByCodePoints(0, 100))))
+            },
+            modifier = Modifier.weight(1f).focusRequester(focus)
+                .border(1.dp, accent, RoundedCornerShape(9.dp)).padding(7.dp),
+            textStyle = TextStyle(fontSize = 12.sp, color = ink),
+            cursorBrush = SolidColor(accent),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { save() }),
+            decorationBox = { field ->
+                Box(contentAlignment = Alignment.CenterStart) {
+                    if (draft.text.isEmpty()) Text(bi("会话名称", "Chat name"), fontSize = 11.sp, color = sub, maxLines = 1)
+                    field()
+                }
+            },
+        )
+        Text(
+            tr("取消"), fontSize = 11.sp, color = sub,
+            modifier = Modifier.clickable(onClick = onCancel).padding(6.dp),
+        )
+        Text(
+            bi("保存", "Save"), fontSize = 11.sp, color = if (title.isNotEmpty()) accent else sub,
+            modifier = Modifier.clickable(enabled = title.isNotEmpty(), onClick = save).padding(6.dp),
+        )
+    }
+    LaunchedEffect(focus) { focus.requestFocus() }
 }
 
 private fun isEmojiSticker(text: String): Boolean {
@@ -629,7 +793,7 @@ private fun ThinkingBubble(sub: Color, edge: Color) {
             .padding(horizontal = 13.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("茉莉正在想", fontSize = 12.sp, color = sub)
+        Text(bi("茉莉正在想", "Jasmine is thinking"), fontSize = 12.sp, color = sub)
         Text(" ·", fontSize = 14.sp, color = sub.copy(alpha = a1))
         Text("·", fontSize = 14.sp, color = sub.copy(alpha = a2))
         Text("·", fontSize = 14.sp, color = sub.copy(alpha = a3))

@@ -76,21 +76,18 @@ object ProviderPresets {
         return m
     }
 
-    /** 模型芯片：有服务商返回列表时只显示真实可用模型；否则回退到预设 */
+    /** Presets describe endpoints only; never offer guesses when discovery fails. */
+    @Suppress("UNUSED_PARAMETER")
     fun candidates(providerId: String, fetched: List<String>): List<String> {
-        val f = fetched.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-        if (f.isNotEmpty()) return f
-        return find(providerId).suggestedModels.distinct()
+        return fetched.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
     }
 
     /** 从服务商实际返回的模型列表中配对出一个可用模型（当前有效则保留） */
     fun pickModel(providerId: String, model: String, fetched: List<String>): String {
         val list = candidates(providerId, fetched)
+        if (model.trim() in list) return model.trim()
         val m = normalizeModel(providerId, model)
         if (m in list) return m
-        val presetDefault = find(providerId).suggestedModels.firstOrNull()
-        if (presetDefault != null && presetDefault in list) return presetDefault
-        if (providerId == "deepseek" && "deepseek-flash" in list) return "deepseek-flash"
-        return list.firstOrNull() ?: m
+        return list.firstOrNull().orEmpty()
     }
 }

@@ -1,5 +1,6 @@
 package com.molidx.shared
 
+import com.molidx.ui.bi
 import org.json.JSONObject
 
 /** 解释结果：规范化卡片 + 质量提示 */
@@ -34,7 +35,7 @@ object DeepSeekClient {
             is LlmClient.Result.Err -> Result.Err(r.message)
             is LlmClient.Result.Ok -> {
                 val json = extractJsonObject(r.text)
-                    ?: return Result.Err("模型未返回合法 JSON：${r.text.take(120)}")
+                    ?: return Result.Err(bi("模型未返回合法 JSON：${r.text.take(120)}", "The model returned invalid JSON."))
                 val (card, warnings) = normalizeCard(
                     json, term, domain = null, source = CardSource(title = "Android 划词/截屏"),
                 )

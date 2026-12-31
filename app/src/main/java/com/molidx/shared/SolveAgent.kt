@@ -1,5 +1,6 @@
 package com.molidx.shared
 
+import com.molidx.ui.bi
 import android.graphics.Bitmap
 
 /**
@@ -63,7 +64,7 @@ object SolveAgent {
             is ChatClient.Result.Err -> return Result.Err(result.message)
         }
         // 视觉调用失败但 OCR 为空、或返回空内容：统一给出可读错误
-        if (raw.isBlank()) return Result.Err("模型没有返回内容，请重试")
+        if (raw.isBlank()) return Result.Err(bi("模型没有返回内容，请重试", "The model returned no text. Please try again."))
         if (!needsRepair(raw)) {
             return Result.Ok(sanitizeFormatting(SolveResultParser.normalizeMathDelimiters(raw)), repaired = false)
         }

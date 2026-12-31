@@ -26,53 +26,137 @@
       }
     ],
     "Motions": {
-      "Idle": [
-        {
-          "File": "Jasmine.motions/Idle.motion3.json",
-          "FadeInTime": 0.22,
-          "FadeOutTime": 0.23
-        }
-      ],
       "Hello": [
         {
           "File": "Jasmine.motions/Hello.motion3.json",
           "FadeInTime": 0.22,
-          "FadeOutTime": 0.23
+          "FadeOutTime": 0.32
         }
       ],
-      "Wink": [
+      "Idle": [
         {
-          "File": "Jasmine.motions/Wink.motion3.json",
+          "File": "Jasmine.motions/Idle.motion3.json",
           "FadeInTime": 0.22,
-          "FadeOutTime": 0.23
+          "FadeOutTime": 0.32
         }
       ],
       "Shy": [
         {
           "File": "Jasmine.motions/Shy.motion3.json",
           "FadeInTime": 0.22,
-          "FadeOutTime": 0.23
+          "FadeOutTime": 0.32
         }
       ],
       "Yawn": [
         {
           "File": "Jasmine.motions/Yawn.motion3.json",
           "FadeInTime": 0.22,
-          "FadeOutTime": 0.23
+          "FadeOutTime": 0.32
         }
       ],
       "Rub": [
         {
           "File": "Jasmine.motions/Rub.motion3.json",
           "FadeInTime": 0.22,
-          "FadeOutTime": 0.23
+          "FadeOutTime": 0.32
         }
       ],
       "Hum": [
         {
           "File": "Jasmine.motions/Hum.motion3.json",
           "FadeInTime": 0.22,
-          "FadeOutTime": 0.23
+          "FadeOutTime": 0.32
+        }
+      ],
+      "Wink": [
+        {
+          "File": "Jasmine.motions/Wink.motion3.json",
+          "FadeInTime": 0.22,
+          "FadeOutTime": 0.32
+        }
+      ],
+      "JUMP": [
+        {
+          "File": "Jasmine.motions/JUMP.motion3.json",
+          "FadeInTime": 0.22,
+          "FadeOutTime": 0.32
+        }
+      ],
+      "OFFER": [
+        {
+          "File": "Jasmine.motions/OFFER.motion3.json",
+          "FadeInTime": 0.22,
+          "FadeOutTime": 0.32
+        }
+      ],
+      "WAVE": [
+        {
+          "File": "Jasmine.motions/WAVE.motion3.json",
+          "FadeInTime": 0.22,
+          "FadeOutTime": 0.32
+        }
+      ],
+      "TILT": [
+        {
+          "File": "Jasmine.motions/TILT.motion3.json",
+          "FadeInTime": 0.22,
+          "FadeOutTime": 0.32
+        }
+      ],
+      "LOOK": [
+        {
+          "File": "Jasmine.motions/LOOK.motion3.json",
+          "FadeInTime": 0.22,
+          "FadeOutTime": 0.32
+        }
+      ],
+      "SNIFF": [
+        {
+          "File": "Jasmine.motions/SNIFF.motion3.json",
+          "FadeInTime": 0.22,
+          "FadeOutTime": 0.32
+        }
+      ],
+      "SWAY": [
+        {
+          "File": "Jasmine.motions/SWAY.motion3.json",
+          "FadeInTime": 0.22,
+          "FadeOutTime": 0.32
+        }
+      ],
+      "PEEK": [
+        {
+          "File": "Jasmine.motions/PEEK.motion3.json",
+          "FadeInTime": 0.22,
+          "FadeOutTime": 0.32
+        }
+      ],
+      "STARTLE": [
+        {
+          "File": "Jasmine.motions/STARTLE.motion3.json",
+          "FadeInTime": 0.22,
+          "FadeOutTime": 0.32
+        }
+      ],
+      "STUMBLE": [
+        {
+          "File": "Jasmine.motions/STUMBLE.motion3.json",
+          "FadeInTime": 0.22,
+          "FadeOutTime": 0.32
+        }
+      ],
+      "DOZE": [
+        {
+          "File": "Jasmine.motions/DOZE.motion3.json",
+          "FadeInTime": 0.22,
+          "FadeOutTime": 0.32
+        }
+      ],
+      "FIX_FLOWER": [
+        {
+          "File": "Jasmine.motions/FIX_FLOWER.motion3.json",
+          "FadeInTime": 0.22,
+          "FadeOutTime": 0.32
         }
       ]
     }

@@ -1,5 +1,6 @@
 package com.molidx.overlay
 
+import com.molidx.ui.bi
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
@@ -54,15 +55,28 @@ class JasmineView(context: Context) : View(context) {
     private var renderer: PetRenderer? = null
     private var tracks: DewTracks? = null
     private var loading: Job? = null
+    private val loads = SkinLoad()
+    internal var onPreviewFailure: (() -> Unit)? = null
     private val main = Handler(Looper.getMainLooper())
     private val releaseDetached = Runnable { if (!isAttachedToWindow) releaseModel() }
     private val controls = PetParameters()
     private val modelRig = PetRig()
     var dynamicSkin = false
         private set
+    internal val isJasmine: Boolean get() = dynamicSkin && modelName == BuiltinModel.JASMINE.key
+    private var previewPending = false
+    private var previewUntil = 0L
+
+    /** Call from a preview button, not on every recomposition. Start on the first loaded frame. */
+    fun previewMotion(motion: PetMotion) {
+        if (!petMode || !isJasmine) return
+        petMotion = motion
+        previewPending = true
+    }
 
     fun selectSkin(dynamic: Boolean, model: String) {
         if (dynamicSkin == dynamic && modelName == model) return
+        if (isJasmine) petMotion = PetMotion.IDLE
         releaseModel()
         tracks = null
         modelRig.say("", 0)
@@ -75,6 +89,7 @@ class JasmineView(context: Context) : View(context) {
     }
 
     private fun releaseModel() {
+        loads.invalidate()
         main.removeCallbacks(releaseDetached)
         loading?.cancel()
         loading = null
@@ -103,45 +118,56 @@ class JasmineView(context: Context) : View(context) {
         }
         if (!isAttachedToWindow || loading != null || renderer != null) return
         val selected = modelName
+        val ticket = loads.ticket()
         val builtin = BuiltinModel.fromKey(selected)
+        val previewOnly = onPreviewFailure != null
         loading = CoroutineScope(Dispatchers.Main).launch {
             var pending: PetRenderer? = null
             var animation = tracks
             try {
                 withContext(Dispatchers.IO) {
-                    if (builtin != null && animation == null) {
-                        animation = try {
-                            resources.assets.open(builtin.tracks).bufferedReader().use { DewTracks(it.readText()) }
+                    SkinLoad.serialized {
+                        if (builtin != null && animation == null) {
+                            animation = try {
+                                resources.assets.open(builtin.tracks).bufferedReader().use { DewTracks(it.readText()) }
+                            } catch (e: Exception) {
+                                android.util.Log.w("JasmineView", "Using procedural motion for $selected", e)
+                                null
+                            }
+                        }
+                        pending = try {
+                            CubismBackend.load(context.applicationContext, selected)
                         } catch (e: Exception) {
-                            android.util.Log.w("JasmineView", "Using procedural motion for $selected", e)
+                            android.util.Log.w("JasmineView", "Core model unavailable", e)
+                            null
+                        } catch (e: LinkageError) {
+                            android.util.Log.w("JasmineView", "Core ABI unavailable", e)
                             null
                         }
+                        if (pending == null) {
+                            // Never substitute a different character for an external preview.
+                            check(!previewOnly || builtin != null)
+                            pending = MeshPet(resources.assets, builtin ?: BuiltinModel.DEW)
+                        }
                     }
-                    pending = try {
-                        CubismBackend.load(context.applicationContext, selected)
-                    } catch (e: Exception) {
-                        android.util.Log.w("JasmineView", "Core model unavailable", e)
-                        null
-                    } catch (e: LinkageError) {
-                        android.util.Log.w("JasmineView", "Core ABI unavailable", e)
-                        null
-                    }
-                    if (pending == null) pending = MeshPet(resources.assets, builtin ?: BuiltinModel.DEW)
                 }
+                if (!loads.accepts(ticket)) return@launch
                 renderer = pending
                 tracks = animation
                 pending = null
                 if (CubismBackend.available && renderer is MeshPet) {
-                    val name = if (builtin == BuiltinModel.JASMINE) "小茉莉" else "露铃"
-                    android.widget.Toast.makeText(context, "模型无法载入，已回退到${name}网格", android.widget.Toast.LENGTH_SHORT).show()
+                    val name = if (builtin == BuiltinModel.JASMINE) bi("小茉莉", "Jasmine") else bi("露铃", "Dew")
+                    android.widget.Toast.makeText(context, bi("模型无法载入，已回退到${name}网格", "Model unavailable. Using the $name mesh."), android.widget.Toast.LENGTH_SHORT).show()
                 }
                 invalidate()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 android.util.Log.w("JasmineView", "Unable to load $selected", e)
+                if (!loads.accepts(ticket)) return@launch
+                onPreviewFailure?.let { it(); return@launch }
                 ensurePetBitmaps()
-                android.widget.Toast.makeText(context, "模型加载失败，暂时显示初代小茉莉", android.widget.Toast.LENGTH_SHORT).show()
+                android.widget.Toast.makeText(context, bi("模型加载失败，暂时显示初代小茉莉", "Model unavailable. Showing classic Jasmine."), android.widget.Toast.LENGTH_SHORT).show()
                 invalidate()
             } finally {
                 pending?.close()
@@ -153,6 +179,7 @@ class JasmineView(context: Context) : View(context) {
         set(value) {
             field = value
             if (value) ensureSkin() else {
+                petMotion = PetMotion.IDLE
                 releaseModel()
                 tracks = null
                 dew = null
@@ -162,6 +189,8 @@ class JasmineView(context: Context) : View(context) {
         }
     var petMotion: PetMotion = PetMotion.IDLE
         set(value) {
+            previewPending = false
+            previewUntil = 0L
             field = value
             invalidate()
         }
@@ -177,6 +206,9 @@ class JasmineView(context: Context) : View(context) {
     var onGesture: (Gesture) -> Unit = { _ -> }
     var onDrag: (dx: Int, dy: Int) -> Unit = { _, _ -> }
     var onDragEnd: () -> Unit = {}
+    internal var onFastDragEnd: () -> Unit = {}
+    private val dragRelease = DragRelease()
+    private var fastRelease = false
 
     private val controller = GestureController(
         context,
@@ -191,7 +223,10 @@ class JasmineView(context: Context) : View(context) {
             if (petMode && modelName.isNotEmpty()) modelRig.drag(dx / density, dy / density)
             onDrag(dx, dy)
         },
-        onDragEnd = { onDragEnd() },
+        onDragEnd = {
+            if (fastRelease) onFastDragEnd()
+            onDragEnd()
+        },
     )
 
     private val density = resources.displayMetrics.density
@@ -324,6 +359,16 @@ class JasmineView(context: Context) : View(context) {
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        fastRelease = false
+        if (petMode && isJasmine) {
+            val x = event.rawX / density
+            val y = event.rawY / density
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> dragRelease.start(x, y, event.eventTime)
+                MotionEvent.ACTION_MOVE -> dragRelease.move(x, y, event.eventTime)
+                MotionEvent.ACTION_UP -> fastRelease = dragRelease.move(x, y, event.eventTime)
+            }
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (petMode && width > 0 && height > 0) {
@@ -483,9 +528,16 @@ class JasmineView(context: Context) : View(context) {
         val model = renderer
         if (model != null) {
             val now = SystemClock.uptimeMillis()
+            val restart = previewPending
+            if (restart) {
+                previewPending = false
+                previewUntil = now + petMotion.holdMs
+            } else if (previewUntil > 0 && now >= previewUntil) {
+                petMotion = PetMotion.IDLE
+            }
             modelRig.update(now, petMotion)
             controls.update(modelRig, petMotion, now)
-            tracks?.apply(now, controls, controls.idleWeight, petMotion, modelRig.speaking)
+            tracks?.apply(now, controls, controls.idleWeight, petMotion, modelRig.speaking, restart)
             model.draw(canvas, width, height, pressScale, controls)
             if (modelRig.speaking) return
         } else if (skin != null) {

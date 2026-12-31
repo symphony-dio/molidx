@@ -14,6 +14,7 @@ internal class PetRig {
     var sway = 0f; private set
     var bounce = 0f; private set
     var flower = 0f; private set
+    var hair = 0f; private set
     var tilt = 0f; private set
     var rubbing = 0f; private set
     var speaking = false; private set
@@ -22,6 +23,7 @@ internal class PetRig {
     private var velocity = 0f
     private var liftVelocity = 0f
     private var flowerVelocity = 0f
+    private var hairVelocity = 0f
     private var dragX = 0f
     private var dragY = 0f
     private var replyLength = 0
@@ -121,7 +123,7 @@ internal class PetRig {
                 tilt -= 7f * blend
                 eyes *= 1f - blend
             }
-            PetMotion.IDLE -> Unit
+            else -> Unit // Idle and the additional Jasmine clips are driven by their tracks.
         }
         tilt = tilt.coerceIn(-9f, 9f)
     }
@@ -130,6 +132,7 @@ internal class PetRig {
         if (gap > 500L) {
             sway = 0f; bounce = 0f; flower = 0f
             velocity = 0f; liftVelocity = 0f; flowerVelocity = 0f
+            hair = 0f; hairVelocity = 0f
         }
         var remaining = gap.coerceAtMost(80L) / 1000f
         val targetX = 0.84f * tanh(dragX / (240f * remaining))
@@ -144,9 +147,38 @@ internal class PetRig {
             // The head flower trails the turn, including a small vertical response.
             flowerVelocity += (256f * (-0.88f * sway + 0.28f * bounce - flower) - 21f * flowerVelocity) * dt
             flower = (flower + flowerVelocity * dt).coerceIn(-1f, 1f)
+            // Longer, less damped tails keep trailing after the head changes direction.
+            hairVelocity += (169f * (0.85f * sway + 0.72f * bounce - hair) - 13f * hairVelocity) * dt
+            hair = (hair + hairVelocity * dt).coerceIn(-1f, 1f)
             remaining -= dt
         }
     }
 
     private companion object { const val REPLY_MS = 180L }
+}
+
+/** Raw screen coordinates in dp: local touch coordinates move with the overlay. */
+internal class DragRelease {
+    private var lastTime = 0L
+    private var lastX = 0f
+    private var lastY = 0f
+    private var dx = 0f
+    private var dy = 0f
+
+    fun start(x: Float, y: Float, time: Long) {
+        lastX = x; lastY = y; lastTime = time
+        dx = 0f; dy = 0f
+    }
+
+    fun move(x: Float, y: Float, time: Long): Boolean {
+        // Integrate velocity over a 60 ms exponential window. A pause before release
+        // decays even a fast drag; an isolated touch-slop crossing is too short.
+        val dt = (time - lastTime).coerceAtLeast(0) / 60f
+        val decay = kotlin.math.exp(-dt)
+        val scale = if (dt == 0f) 1f else (1f - decay) / dt
+        dx = dx * decay + (x - lastX) * scale
+        dy = dy * decay + (y - lastY) * scale
+        lastX = x; lastY = y; lastTime = time
+        return dx * dx + dy * dy >= 28f * 28f
+    }
 }

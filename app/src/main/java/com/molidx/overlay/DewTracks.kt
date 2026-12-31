@@ -14,8 +14,14 @@ internal class DewTracks(json: String) {
     private var previous = PetMotion.IDLE
     private var active: Playback? = null
     private var outgoing: Playback? = null
+    private val lastPose = FloatArray(Control.entries.size)
+    private var interrupted: FloatArray? = null
     private var changedAt = 0L
     private var lastSpoken = -1000L
+    private var wasSpeaking = false
+    private var speechOnset = -1000L
+    private var spokenMouth = 0f
+    private var spokenForm = 0f
 
     init {
         val obj = JSONObject(json)
@@ -49,11 +55,16 @@ internal class DewTracks(json: String) {
     }
 
     // A moving outgoing pose avoids freezing the character during an interruption.
-    private class Playback(val clip: Array<FloatArray>, val start: Long, val duration: Long) {
+    private class Playback(
+        val clip: Array<FloatArray>, val start: Long, val duration: Long, val raised: Boolean = false,
+    ) {
         fun alive(now: Long) = now - start in 0 until duration
     }
 
-    fun apply(now: Long, params: PetParameters, weight: Float, motion: PetMotion = PetMotion.IDLE, speaking: Boolean = false) {
+    fun apply(
+        now: Long, params: PetParameters, weight: Float, motion: PetMotion = PetMotion.IDLE,
+        speaking: Boolean = false, restart: Boolean = false,
+    ) {
         if (start < 0) start = now
         val tick = (now - start).coerceAtLeast(0) * 30
         val index = tick / 1000
@@ -72,11 +83,17 @@ internal class DewTracks(json: String) {
         // through the unrelated procedural pose, even when a reply starts mid-action.
         blend(params, frames[i], frames[next], t, 1f)
         bridgeRest(params, index, i, t)
-        if (motion != previous) {
+        if (motion != previous || restart) {
+            val raised = motion == PetMotion.WAVE || motion == PetMotion.FIX_FLOWER
+            val tail = active?.takeIf { it.alive(now) }
+            // Rapid previews can interrupt a blend. Keep its actual composite pose,
+            // not just the most recently started clip. Never cross two arm rigs.
+            val blending = (outgoing != null || interrupted != null) && now - changedAt < 320L
+            interrupted = if (blending || (tail != null && (tail.raised || raised))) lastPose.copyOf() else null
             previous = motion
-            outgoing = active?.takeIf { it.alive(now) }
+            outgoing = if (interrupted == null) tail else null
             changedAt = now
-            active = actions[motion.name]?.let { Playback(it, now, motion.holdMs) }
+            active = actions[motion.name]?.let { Playback(it, now, motion.holdMs, raised) }
         }
         val tail = outgoing
         if (tail != null) {
@@ -87,13 +104,41 @@ internal class DewTracks(json: String) {
         if (current != null) {
             if (current.alive(now)) sample(current, now, params, 1f) else active = null
         }
+        interrupted?.let { from ->
+            val age = now - changedAt
+            if (age < 320L) bridgeInterruption(params, from, age) else interrupted = null
+        }
+        params.values.copyInto(lastPose)
         params.addJasmineMotion()
         if (speaking) {
+            // Streaming replies begin at zero. Join an already open mouth before
+            // the first syllable peaks; never attenuate an in-progress voice sample.
+            if (!wasSpeaking) speechOnset = if (mouth == 0f) now else -1000L
+            val rest = 1f - ease(now - speechOnset, 64f)
             lastSpoken = now
-            params.values[Control.ParamMouthOpenY.ordinal] = mouth
-            params.values[Control.ParamMouthForm.ordinal] = form
+            spokenMouth = mouth + (params[Control.ParamMouthOpenY] - mouth) * rest
+            spokenForm = form + (params[Control.ParamMouthForm] - form) * rest
+            params.values[Control.ParamMouthOpenY.ordinal] = spokenMouth
+            params.values[Control.ParamMouthForm.ordinal] = spokenForm
         } else if (now - lastSpoken < 160L) {
-            params.values[Control.ParamMouthOpenY.ordinal] *= ease(now - lastSpoken, 160f)
+            val release = 1f - ease(now - lastSpoken, 160f)
+            params.values[Control.ParamMouthOpenY.ordinal] += (spokenMouth - params[Control.ParamMouthOpenY]) * release
+            params.values[Control.ParamMouthForm.ordinal] += (spokenForm - params[Control.ParamMouthForm]) * release
+        }
+        wasSpeaking = speaking
+    }
+
+    private fun bridgeInterruption(params: PetParameters, from: FloatArray, age: Long) {
+        val fade = ease(age, 320f)
+        val lower = 1f - ease(age, 220f)
+        val raise = ease(age - 220L, 100f)
+        for (key in ids) {
+            val target = params.values[key]
+            params.values[key] = when (Control.entries[key]) {
+                Control.ParamRub, Control.ParamLift, Control.ParamReach, Control.ParamWave, Control.ParamAdjust ->
+                    from[key] * lower + target * raise
+                else -> from[key] + (target - from[key]) * fade
+            }
         }
     }
 
@@ -120,9 +165,14 @@ internal class DewTracks(json: String) {
 
     private fun sample(play: Playback, now: Long, params: PetParameters, weight: Float) {
         val elapsed = now - play.start
-        val frame = elapsed.toFloat() * play.clip.lastIndex / play.duration
+        val frame = if (play.duration == play.clip.size * 1000L / 30) {
+            (elapsed * 0.03f).coerceAtMost(play.clip.lastIndex.toFloat())
+        } else elapsed.toFloat() * play.clip.lastIndex / play.duration
         val i = frame.toInt()
-        val fade = ease(elapsed, 320f) * ease(play.duration - elapsed, 420f)
+        // Raised arms are at rest for the first 8+ and last 14+ frames. Release
+        // idle bouquet lift entirely within those windows, before moving the hand.
+        val fade = if (play.raised) ease(elapsed, 220f) * ease(play.duration - elapsed, 320f)
+            else ease(elapsed, 320f) * ease(play.duration - elapsed, 420f)
         blend(params, play.clip[i], play.clip[minOf(i + 1, play.clip.lastIndex)], frame - i, fade * weight)
     }
 

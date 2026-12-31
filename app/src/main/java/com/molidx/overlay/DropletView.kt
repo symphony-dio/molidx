@@ -1,5 +1,6 @@
 package com.molidx.overlay
 
+import com.molidx.ui.bi
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
@@ -91,7 +92,7 @@ class DropletView(
 
         // 顶部提示
         hintPaint.color = Color.argb(200, 64, 96, 82)
-        canvas.drawText("想让茉莉做什么？", w / 2f, top + 19f * d, hintPaint)
+        canvas.drawText(bi("想让茉莉做什么？", "Choose an action"), w / 2f, top + 19f * d, hintPaint)
 
         // 双胶囊按钮
         val btnTop = top + 29f * d
@@ -122,9 +123,9 @@ class DropletView(
         canvas.drawRoundRect(sb, 19f * d, 19f * d, solveEdge)
 
         labelPaint.color = Color.WHITE
-        canvas.drawText("查词", wb.centerX(), wb.centerY() + 4.8f * d, labelPaint)
+        canvas.drawText(bi("查词", "Lookup"), wb.centerX(), wb.centerY() + 4.8f * d, labelPaint)
         labelPaint.color = Color.parseColor("#2F8F6A")
-        canvas.drawText("解题", sb.centerX(), sb.centerY() + 4.8f * d, labelPaint)
+        canvas.drawText(bi("解题", "Solve"), sb.centerX(), sb.centerY() + 4.8f * d, labelPaint)
     }
 
     private fun inset(r: RectF, v: Float): RectF = RectF(r.left + v, r.top + v, r.right - v, r.bottom - v)

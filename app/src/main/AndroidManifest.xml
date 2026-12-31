@@ -30,6 +30,15 @@
         android:usesCleartextTraffic="false"
         tools:targetApi="35">
 
+        <!-- 共享范围仅包括主动生成的皮肤归档，禁止暴露库存和其他应用数据。 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.skinshare"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/skin_share_paths" />
+        </provider>
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

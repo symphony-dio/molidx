@@ -2,6 +2,7 @@ package com.molidx.shared
 
 import android.graphics.Bitmap
 import android.util.Base64
+import com.molidx.ui.bi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -25,7 +26,11 @@ object LlmClient {
     }
 
     sealed class ModelsResult {
-        data class Ok(val models: List<String>) : ModelsResult()
+        data class Ok(
+            val models: List<String>,
+            /** 仅本次响应里明确给出输入或上下文上限的模型；值为 token 数。 */
+            val limits: Map<String, Int> = emptyMap(),
+        ) : ModelsResult()
         data class Err(val message: String) : ModelsResult()
     }
 
@@ -63,10 +68,13 @@ object LlmClient {
     /** 不同服务商 Key 格式不同（sk-xxx、AIza... 等），只拦截明显混入中文/空格的错误粘贴 */
     fun keyError(raw: String): String? {
         val v = normalizeKey(raw)
-        if (v.isEmpty()) return "请填写 API Key"
-        if (v.length < 8) return "API Key 太短，请检查是否复制完整"
+        if (v.isEmpty()) return bi("请填写 API Key", "Enter your API key.")
+        if (v.length < 8) return bi("API Key 太短，请检查是否复制完整", "API key too short. Check that you copied the entire key.")
         if (!Regex("^[A-Za-z0-9_.\\-]+$").matches(v)) {
-            return "API Key 格式不正确：只应包含英文字母、数字、-、_，不要混入中文、空格或说明文字"
+            return bi(
+                "API Key 格式不正确：只应包含英文字母、数字、-、_ 和 .",
+                "Invalid API key format. Use only Latin letters, digits, hyphens, underscores and periods.",
+            )
         }
         return null
     }
@@ -80,8 +88,10 @@ object LlmClient {
     ): Result = withContext(Dispatchers.IO) {
         val keyErr = keyError(cfg.apiKey)
         if (keyErr != null) return@withContext Result.Err(keyErr)
-        if (cfg.apiBase.isBlank()) return@withContext Result.Err("请先填写 API Base")
-        if (cfg.model.isBlank()) return@withContext Result.Err("请先选择或填写模型")
+        if (cfg.apiBase.isBlank()) return@withContext Result.Err(bi("请先填写 API Base", "Enter the API base URL first."))
+        if (cfg.model.isBlank()) return@withContext Result.Err(bi(
+            "请先在设置中获取模型列表并添加配置", "Fetch models and add a profile in Settings first.",
+        ))
         val key = normalizeKey(cfg.apiKey)
         val base = cfg.apiBase.trim().trimEnd('/')
         try {
@@ -130,19 +140,10 @@ object LlmClient {
         }
         val (code, raw) = requestJson(url, "POST", mapOf("Authorization" to "Bearer $key"), body, cfg.timeoutMs)
         if (code !in 200..299) return httpError(code, raw)
-        val content = JSONObject(raw).optJSONArray("choices")?.optJSONObject(0)
-            ?.optJSONObject("message")?.opt("content")
-        val text = when (content) {
-            is String -> content
-            is JSONArray -> buildString {
-                for (i in 0 until content.length()) {
-                    val part = content.optJSONObject(i) ?: continue
-                    append(part.optString("text"))
-                }
-            }
-            else -> ""
-        }
-        return if (text.isBlank()) Result.Err("模型没有返回内容，请重试或换一个模型") else Result.Ok(text.trim())
+        val j = JSONObject(raw)
+        responseError(j)?.let { return it }
+        val text = parseOpenAIText(j)
+        return if (text.isBlank()) emptyResponse() else Result.Ok(text)
     }
 
     /**
@@ -180,6 +181,7 @@ object LlmClient {
         }
         val partial = StringBuilder()
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = false
             requestMethod = "POST"
             connectTimeout = cfg.timeoutMs
             readTimeout = cfg.timeoutMs
@@ -202,8 +204,10 @@ object LlmClient {
                 val raw = conn.inputStream.use { s ->
                     BufferedReader(InputStreamReader(s, StandardCharsets.UTF_8)).use { it.readText() }
                 }
-                val text = parseOpenAIText(raw)
-                if (text.isBlank()) return Result.Err("模型没有返回内容，请重试或换一个模型")
+                val j = JSONObject(raw)
+                responseError(j)?.let { return it }
+                val text = parseOpenAIText(j)
+                if (text.isBlank()) return emptyResponse()
                 runCatching { onDelta(text) }
                 return Result.Ok(text)
             }
@@ -215,6 +219,7 @@ object LlmClient {
                     val data = line.removePrefix("data:").trim()
                     if (data == "[DONE]") break
                     val j = runCatching { JSONObject(data) }.getOrNull() ?: continue
+                    responseError(j)?.let { return it }
                     val delta = j.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")
                     val content = delta?.opt("content")
                     when (content) {
@@ -232,7 +237,7 @@ object LlmClient {
                 }
             }
             val text = partial.toString().trim()
-            if (text.isBlank()) return Result.Err("模型没有返回内容，请重试或换一个模型")
+            if (text.isBlank()) return emptyResponse()
             runCatching { onDelta(text) }
             return Result.Ok(text)
         } catch (e: Exception) {
@@ -248,8 +253,7 @@ object LlmClient {
         }
     }
 
-    private fun parseOpenAIText(raw: String): String {
-        val j = runCatching { JSONObject(raw) }.getOrNull() ?: return ""
+    private fun parseOpenAIText(j: JSONObject): String {
         val content = j.optJSONArray("choices")?.optJSONObject(0)
             ?.optJSONObject("message")?.opt("content")
         val text = when (content) {
@@ -303,6 +307,7 @@ object LlmClient {
         val (code, raw) = requestJson(url, "POST", mapOf("Authorization" to "Bearer $key"), body, cfg.timeoutMs)
         if (code !in 200..299) return httpError(code, raw)
         val j = JSONObject(raw)
+        responseError(j)?.let { return it }
         val direct = j.optString("output_text", "")
         val text = direct.takeIf { it.isNotBlank() } ?: buildString {
             val out = j.optJSONArray("output")
@@ -320,7 +325,7 @@ object LlmClient {
                 }
             }
         }
-        return if (text.isBlank()) Result.Err("模型没有返回内容，请重试或换一个模型") else Result.Ok(text.trim())
+        return if (text.isBlank()) emptyResponse() else Result.Ok(text.trim())
     }
 
     private fun callAnthropic(
@@ -380,7 +385,9 @@ object LlmClient {
         )
         val (code, raw) = requestJson(url, "POST", headers, body, cfg.timeoutMs)
         if (code !in 200..299) return httpError(code, raw)
-        val content = JSONObject(raw).optJSONArray("content")
+        val j = JSONObject(raw)
+        responseError(j)?.let { return it }
+        val content = j.optJSONArray("content")
         val text = buildString {
             if (content != null) {
                 for (i in 0 until content.length()) {
@@ -389,7 +396,7 @@ object LlmClient {
                 }
             }
         }
-        return if (text.isBlank()) Result.Err("模型没有返回内容，请重试或换一个模型") else Result.Ok(text.trim())
+        return if (text.isBlank()) emptyResponse() else Result.Ok(text.trim())
     }
 
     private fun callGemini(
@@ -437,6 +444,7 @@ object LlmClient {
         val (code, raw) = requestJson(url, "POST", emptyMap(), body, cfg.timeoutMs)
         if (code !in 200..299) return httpError(code, raw)
         val j = JSONObject(raw)
+        responseError(j)?.let { return it }
         val parts = j.optJSONArray("candidates")?.optJSONObject(0)
             ?.optJSONObject("content")?.optJSONArray("parts")
         val text = buildString {
@@ -449,10 +457,9 @@ object LlmClient {
         }
         if (text.isBlank()) {
             val block = j.optJSONObject("promptFeedback")?.optString("blockReason")
-            return Result.Err(
-                if (!block.isNullOrBlank()) "请求被模型安全策略拦截：$block"
-                else "模型没有返回内容，请重试或换一个模型",
-            )
+            return if (!block.isNullOrBlank()) {
+                Result.Err(bi("请求被模型安全策略拦截", "The model’s safety policy blocked this request."))
+            } else emptyResponse()
         }
         return Result.Ok(text.trim())
     }
@@ -463,18 +470,19 @@ object LlmClient {
             if (keyErr != null) return@withContext ModelsResult.Err(keyErr)
             val key = normalizeKey(apiKey)
             val base = apiBase.trim().trimEnd('/')
-            if (base.isBlank()) return@withContext ModelsResult.Err("请先填写 API Base")
+            if (base.isBlank()) return@withContext ModelsResult.Err(bi("请先填写 API Base", "Enter the API base URL first."))
             try {
                 val headers = mutableMapOf<String, String>()
                 val url = when (protocol) {
                     ApiProtocol.OPENAI, ApiProtocol.OPENAI_RESPONSES -> {
                         headers["Authorization"] = "Bearer $key"
-                        "$base/models"
+                        base.removeSuffix("/chat/completions").removeSuffix("/responses") + "/models"
                     }
                     ApiProtocol.ANTHROPIC -> {
                         headers["x-api-key"] = key
                         headers["anthropic-version"] = "2023-06-01"
-                        if (base.endsWith("/v1")) "$base/models" else "$base/v1/models"
+                        val root = base.removeSuffix("/messages")
+                        if (root.endsWith("/v1")) "$root/models" else "$root/v1/models"
                     }
                     ApiProtocol.GEMINI -> {
                         geminiRoot(base) + "/models?key=" + URLEncoder.encode(key, "UTF-8")
@@ -483,31 +491,51 @@ object LlmClient {
                 val (code, raw) = requestJson(url, "GET", headers, null, 20_000)
                 if (code !in 200..299) return@withContext ModelsResult.Err(httpErrorText(code, raw))
                 val j = JSONObject(raw)
-                val out = mutableListOf<String>()
-                if (protocol == ApiProtocol.GEMINI) {
-                    val arr = j.optJSONArray("models")
-                    if (arr != null) {
-                        for (i in 0 until arr.length()) {
-                            val name = arr.optJSONObject(i)?.optString("name")
-                                ?.removePrefix("models/") ?: continue
-                            if (name.isNotBlank()) out.add(name)
-                        }
-                    }
-                } else {
-                    val arr = j.optJSONArray("data")
-                    if (arr != null) {
-                        for (i in 0 until arr.length()) {
-                            val id = arr.optJSONObject(i)?.optString("id") ?: continue
-                            if (id.isNotBlank()) out.add(id)
-                        }
-                    }
-                }
-                if (out.isEmpty()) ModelsResult.Err("服务商没有返回可用模型，可手动填写模型 ID")
-                else ModelsResult.Ok(out.distinct().sorted())
+                responseError(j)?.let { return@withContext ModelsResult.Err(it.message) }
+                val result = parseModels(protocol, j)
+                if (result.models.isEmpty()) ModelsResult.Err(bi(
+                    "未获取到模型，请核对服务商、协议和地址后重试",
+                    "No models found. Check the provider, protocol and URL, then try again.",
+                )) else result
             } catch (e: Exception) {
                 ModelsResult.Err(friendlyError(e))
             }
         }
+
+    // 只读该模型的明确上限；max_tokens、max_output_tokens 等是输出预算，不能用于推断。
+    private val limitFields = listOf(
+        "context_length", "context_window", "max_context_length", "max_context_tokens",
+        "max_input_tokens", "input_token_limit", "inputTokenLimit", "max_model_len",
+        "contextLength", "contextWindow", "maxContextTokens", "maxInputTokens",
+    )
+
+    private fun modelLimit(item: JSONObject): Int? = limitFields.mapNotNull { field ->
+        // optInt 会截断小数并可能使溢出值回绕。只接受十进制正整数和同格式字符串。
+        val raw = item.opt(field) ?: return@mapNotNull null
+        if (raw !is Number && raw !is String) return@mapNotNull null
+        raw.toString().trim().takeIf { it.all { c -> c in '0'..'9' } }?.toIntOrNull()?.takeIf { it > 0 }
+    }.minOrNull()
+
+    internal fun parseModels(protocol: ApiProtocol, root: JSONObject): ModelsResult.Ok {
+        val gemini = protocol == ApiProtocol.GEMINI
+        val items = root.optJSONArray(if (gemini) "models" else "data") ?: return ModelsResult.Ok(emptyList())
+        val names = mutableSetOf<String>()
+        val limits = mutableMapOf<String, Int>()
+        for (i in 0 until items.length()) {
+            val item = items.optJSONObject(i) ?: continue
+            val id = if (gemini) {
+                val methods = item.optJSONArray("supportedGenerationMethods")
+                if (methods != null && (0 until methods.length()).none { methods.optString(it) == "generateContent" }) continue
+                (item.opt("name") as? String)?.trim()?.removePrefix("models/")?.trim()
+            } else (item.opt("id") as? String)?.trim()
+            if (id.isNullOrBlank()) continue
+            names += id
+            // OpenRouter 的 top_provider 可能额外限制输入；同一 ID 重复出现时也取更小的明确值。
+            listOfNotNull(modelLimit(item), item.optJSONObject("top_provider")?.let(::modelLimit))
+                .minOrNull()?.let { limit -> limits[id] = minOf(limit, limits[id] ?: limit) }
+        }
+        return ModelsResult.Ok(names.sorted(), limits)
+    }
 
     private fun geminiRoot(base: String): String {
         val b = base.trimEnd('/')
@@ -525,6 +553,7 @@ object LlmClient {
         // 断连自动重试一次：移动网络偶发 reset/超时很常见，避免直接报错让用户重发
         repeat(2) { attempt ->
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
                 requestMethod = method
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs
@@ -551,7 +580,7 @@ object LlmClient {
                 conn.disconnect()
             }
         }
-        throw lastError ?: IllegalStateException("请求失败")
+        throw lastError ?: IllegalStateException(bi("请求失败", "Request failed."))
     }
 
     private fun jpegBase64(bitmap: Bitmap): String {
@@ -571,25 +600,78 @@ object LlmClient {
         return Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP)
     }
 
+    private fun emptyResponse() = Result.Err(bi(
+        "模型没有返回内容，请重试或换一个模型", "The model returned no text. Try again or choose another model.",
+    ))
+
+    // 异常可能含完整请求 URL（Gemini 的 key 在查询参数中），不能直接显示。
     private fun friendlyError(e: Exception): String {
-        val msg = e.localizedMessage ?: e.javaClass.simpleName
-        return if (msg.contains("header value", ignoreCase = true) || msg.contains("Unexpected char", ignoreCase = true)) {
-            "API Key 无效或格式不正确，请到「设置」重新粘贴完整 Key"
-        } else if (msg.contains("Unable to resolve host", ignoreCase = true) || msg.contains("Failed to connect", ignoreCase = true)) {
-            "网络连接失败，请检查网络或 API Base：$msg"
-        } else {
-            "请求失败：$msg"
+        val msg = e.message.orEmpty()
+        return when {
+            msg.contains("header value", true) || msg.contains("Unexpected char", true) -> bi(
+                "API Key 无效或格式不正确，请到「设置」重新粘贴完整 Key",
+                "Invalid API key. Paste the full key again in Settings.",
+            )
+            e is java.net.SocketTimeoutException -> bi("请求超时，请重试", "Request timed out. Please try again.")
+            e is java.net.MalformedURLException -> bi("请检查 API Base 地址", "Check the API base URL.")
+            e is java.io.IOException -> bi(
+                "网络连接失败，请检查网络或 API Base", "Connection failed. Check your network and API base URL.",
+            )
+            e is org.json.JSONException -> bi(
+                "无法解析服务商响应，请检查接口协议和地址",
+                "Could not read the provider’s response. Check the API protocol and URL.",
+            )
+            else -> bi("请求失败，请重试", "Request failed. Please try again.")
         }
     }
 
-    private fun httpErrorText(code: Int, raw: String): String {
-        val detail = runCatching {
-            val j = JSONObject(raw)
-            j.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
-                ?: j.optString("message").takeIf { it.isNotBlank() }
-                ?: j.optString("error").takeIf { it.isNotBlank() }
-        }.getOrNull()
-        return "接口返回 $code：${(detail ?: raw).take(220)}"
+    // 也有兼容端在 HTTP 200 的 JSON 或流式数据中返回错误。
+    private fun responseError(j: JSONObject): Result.Err? {
+        val error = j.opt("error")
+        return if (error is JSONObject || (error is String && error.isNotBlank()) ||
+            error == true || j.optString("type") == "error"
+        ) httpError(200, j.toString()) else null
+    }
+
+    private fun contextExceeded(raw: String): Boolean {
+        val msg = raw.lowercase().replace('_', ' ').replace('-', ' ')
+        return "maximum context length" in msg || "maximum context window" in msg ||
+            "context length error" in msg || "context window is full" in msg || "context too long" in msg ||
+            "prompt is too long" in msg || "prompt too long" in msg || "input too long" in msg ||
+            "input is too long" in msg || "too many input tokens" in msg ||
+            ("exceed" in msg && ("context" in msg || "input token" in msg || "input length" in msg)) ||
+            ("上下文" in msg && ("超" in msg || "过长" in msg)) || "输入过长" in msg || "提示词过长" in msg
+    }
+
+    // 服务商可能回显密钥或用户输入；仅按错误类型生成提示，不拼接原始响应。
+    internal fun httpErrorText(code: Int, raw: String, text: (String, String) -> String = ::bi): String = when {
+        code in 300..399 -> text(
+            "接口重定向，请直接填写服务商的最终 API 地址",
+            "The API redirected the request. Enter the provider’s final API URL.",
+        )
+        code == 401 || code == 403 -> text(
+            "接口拒绝访问（$code），请检查 API Key 和模型权限",
+            "Access denied ($code). Check your API key and model permissions.",
+        )
+        code == 429 -> text(
+            "请求受限（429），请稍后重试或检查额度", "Request limit reached (429). Try later or check your quota.",
+        )
+        contextExceeded(raw) -> text(
+            "已超出模型的上下文上限，请缩短输入或新建会话后重试。",
+            "Model context limit exceeded. Shorten your message or start a new chat and try again.",
+        )
+        code == 413 -> text(
+            "请求过大，请缩短输入或减小图片后重试", "Request too large. Shorten the text or send a smaller image.",
+        )
+        code in 500..599 -> text(
+            "服务商暂时不可用（$code），请稍后重试", "Provider unavailable ($code). Try again later.",
+        )
+        code in 200..299 -> text(
+            "服务商返回错误，请检查模型和请求设置", "Provider error. Check the model and request settings.",
+        )
+        else -> text(
+            "接口返回 $code，请检查地址、协议和模型设置", "API error $code. Check the URL, protocol and model settings.",
+        )
     }
 
     private fun httpError(code: Int, raw: String): Result.Err = Result.Err(httpErrorText(code, raw))

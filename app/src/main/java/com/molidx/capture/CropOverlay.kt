@@ -1,5 +1,6 @@
 package com.molidx.capture
 
+import com.molidx.ui.bi
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
@@ -711,19 +712,19 @@ class CropOverlay(
         canvas.drawRoundRect(RectF(12f * d, 12f * d, w - 12f * d, 12f * d + barH), 16f * d, 16f * d, barPaint)
         cancelBarRect.set(w - 86f * d, 18f * d, w - 20f * d, 56f * d)
         canvas.drawRoundRect(cancelBarRect, 19f * d, 19f * d, cancelBtnPaint)
-        canvas.drawText("取消", cancelBarRect.centerX(), cancelBarRect.centerY() + 4.5f * d, labelPaint)
+        canvas.drawText(bi("取消", "Cancel"), cancelBarRect.centerX(), cancelBarRect.centerY() + 4.5f * d, labelPaint)
         if (hasSelection) {
             confirmOkRect.set(w - 156f * d, 18f * d, w - 94f * d, 56f * d)
             confirmCancelRect.setEmpty()
             canvas.drawRoundRect(confirmOkRect, 19f * d, 19f * d, confirmBtnPaint)
-            canvas.drawText("确定", confirmOkRect.centerX(), confirmOkRect.centerY() + 4.5f * d, labelPaint)
+            canvas.drawText(bi("确定", "OK"), confirmOkRect.centerX(), confirmOkRect.centerY() + 4.5f * d, labelPaint)
         } else {
             confirmOkRect.setEmpty()
             confirmCancelRect.setEmpty()
         }
         canvas.drawText(mode.label, 28f * d, 36f * d, titlePaint)
         canvas.drawText(
-            if (hasSelection) "拖动移动 · 边角缩放" else "截取要查词或解题的区域",
+            if (hasSelection) bi("拖动移动 · 边角缩放", "Drag to move · Resize at edges") else bi("截取要查词或解题的区域", "Select an area to look up or solve"),
             28f * d, 54f * d, subBarPaint,
         )
 
@@ -741,7 +742,7 @@ class CropOverlay(
 
             val dw = rect.width() / d
             val dh = rect.height() / d
-            val label = "${dw.toInt()} × ${dh.toInt()}" + if (snapActive) " · 磁吸" else ""
+            val label = "${dw.toInt()} × ${dh.toInt()}" + if (snapActive) bi(" · 磁吸", " · Snap") else ""
             val tw = labelPaint.measureText(label)
             val pillW = tw + 20f * d
             val pillH = 24f * d
@@ -764,12 +765,12 @@ class CropOverlay(
             }
             val cy = h * 0.48f
             hintPaint.color = Color.argb(240, 255, 255, 255)
-            canvas.drawText("${mode.label} · 截取要查词或解题的区域", w / 2f, cy, hintPaint)
+            canvas.drawText(bi("${mode.label} · 截取要查词或解题的区域", "Select a word or problem"), w / 2f, cy, hintPaint)
             subHintPaint.color = Color.argb(180, 255, 255, 255)
             val sub = when (mode) {
-                CropMode.DRAG -> "按住拖动生成选区，松手后可移动或拖边角缩放"
-                CropMode.TWO -> if (points.isEmpty()) "点击第 1 个角点" else "再点击对角点 2 即可生成选区"
-                CropMode.THREE -> "已取 ${points.size}/3 个点" + if (points.size == 2) "，再点 1 个点" else ""
+                CropMode.DRAG -> bi("按住拖动生成选区，松手后可移动或拖边角缩放", "Drag to select, then move or resize")
+                CropMode.TWO -> if (points.isEmpty()) bi("点击第 1 个角点", "Tap the first corner") else bi("再点击对角点 2 即可生成选区", "Tap the opposite corner")
+                CropMode.THREE -> bi("已取 ${points.size}/3 个点", "${points.size}/3 points selected") + if (points.size == 2) bi("，再点 1 个点", " · Tap once more") else ""
             }
             canvas.drawText(sub, w / 2f, cy + 28f * d, subHintPaint)
         }

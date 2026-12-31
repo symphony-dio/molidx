@@ -54,15 +54,83 @@ fun fontWeightFor(weight: Int): FontWeight = when (weight) {
 
 /** 设置页、导航、浮窗共用的少量中英切换词典；未收录的字符串保持原文 */
 private val EN = mapOf(
+    "开心小跳" to "Jump",
+    "双手献花" to "Offer flower",
+    "挥手" to "Wave",
+    "好奇歪头" to "Head tilt",
+    "左右张望" to "Look around",
+    "低头闻花" to "Smell flower",
+    "开心摇摆" to "Sway",
+    "偷偷回眸" to "Peek",
+    "惊讶后仰" to "Startle",
+    "拖动失衡" to "Stumble",
+    "打盹惊醒" to "Doze off",
+    "整理头花" to "Adjust flower",
+    "收藏优先" to "Favorites first",
+    "最近导入" to "Newest",
+    "名称" to "Name",
+    "体积" to "Size",
     "解释" to "Explain", "人格" to "Persona", "对话" to "Chat", "卡片库" to "Cards", "复习" to "Review", "设置" to "Settings",
     "桌宠陪聊 · 浮窗查词解题 · 全在浮窗内" to "Desktop pet · overlay lookup & solver",
     "模型选择" to "Models", "截图方式" to "Capture", "浮窗设置" to "Overlay", "界面设置" to "Interface",
     "模型服务商" to "Provider", "接口协议" to "API protocol", "API Base 地址" to "API Base URL",
-    "API Key（仅本地加密保存）" to "API Key (encrypted locally)", "保存 API Key" to "Save API Key",
+    "API Key（仅本地加密保存）" to "API Key (encrypted locally)",
     "获取模型列表" to "Fetch models", "获取中…" to "Fetching…", "模型" to "Model",
     "对话 / 查词 / 解题模型" to "Chat / lookup / solve model",
-    "解题视觉模型（留空则使用上面的模型）" to "Vision model (blank = use above)",
-    "思考强度" to "Reasoning effort", "保存模型配置" to "Save model config",
+    "思考强度" to "Reasoning effort",
+    "管理模型配置、默认模型与思考强度" to "Profiles, default model and reasoning effort",
+    "默认模型配置" to "Default model profile",
+    "未配置" to "Not configured",
+    "模型配置" to "Model profiles",
+    "添加模型配置" to "Add model profile",
+    "配置名称（必填）" to "Profile name (required)",
+    "设为默认" to "Set default",
+    "以此添加" to "Reuse connection",
+    "复用连接" to "Reuse connection",
+    "沿用此配置的服务商、协议、地址和密钥。请重新获取并选择模型。" to
+        "This profile uses the same provider, protocol, URL and key. Fetch the model list again to make your selection.",
+    "尚未配置模型。首次添加的配置将自动设为默认。" to
+        "No model configured. The first profile you add becomes the default.",
+    "默认配置用于新对话、查词和解题。已有对话可在浮窗中单独切换。" to
+        "New chats, lookups and solutions use the default profile. Switch profiles for individual chats in the overlay.",
+    "更新失败，请重试" to "Could not update. Please try again.",
+    "删除" to "Delete",
+    "删除模型配置？" to "Delete this profile?",
+    "使用此配置的对话将保留历史记录，继续发送前需要重新选择模型。" to
+        "Chat history will be kept. Choose another model before sending more messages in affected chats.",
+    "新的默认配置" to "New default",
+    "删除后将没有可用的模型配置。" to "No model profiles will remain.",
+    "OpenAI Compatible（自定义兼容端点）" to "OpenAI Compatible (custom endpoint)",
+    "智谱 GLM" to "Zhipu GLM",
+    "OpenAI 兼容" to "OpenAI Compatible",
+    "Anthropic 兼容" to "Anthropic Compatible",
+    "Gemini 兼容" to "Gemini Compatible",
+    "请填写不含凭据、查询参数或片段的 HTTPS 地址" to
+        "Enter an HTTPS URL without credentials, query parameters or fragments.",
+    "原配置的密钥不可用，请返回并添加新连接" to "The saved key is unavailable. Go back and add a new connection.",
+    "请检查 API Key 是否完整且格式正确" to "Check that your API key is complete and correctly formatted.",
+    "未获取到模型，请检查网络、协议、地址和 API Key 后重试" to
+        "No models retrieved. Check the network, protocol, URL and API key, then try again.",
+    "保存失败，请检查密钥和本地加密存储后重试" to "Could not save. Check your API key and local encrypted storage.",
+    "解题视觉模型" to "Vision model for solving",
+    "同对话模型" to "Same as chat model",
+    "选择模型" to "Select model",
+    "搜索模型" to "Search models",
+    "没有匹配的模型" to "No matching models",
+    "截图解题需要支持图片输入的模型。" to "Solving from screenshots requires a model that accepts images.",
+    "默认思考强度" to "Default reasoning effort",
+    "实际效果取决于模型和接口协议是否支持思考强度。" to
+        "Reasoning effort only applies if the model and API protocol support it.",
+    "自动" to "Auto",
+    "关闭" to "Off",
+    "低" to "Low",
+    "高" to "High",
+    "极限" to "Max",
+    "自动：对话/查词用低强度提速，解题用高强度保准确" to "Auto: low effort for chat and lookup, high effort for solving.",
+    "关闭思考：最快，适合闲聊或简单题目" to "Off: fastest, for casual chat and simple questions.",
+    "低强度：速度优先" to "Low: prioritize speed.",
+    "高强度：均衡速度与准确率" to "High: balance speed and accuracy.",
+    "极限：最慢但推理最充分，适合难题" to "Max: slowest, for the most demanding questions.",
     "框选截图方式" to "Capture mode", "交互说明" to "Gestures",
     "框选截图、磁吸选区与划词自动解释" to "Capture, text snapping and automatic lookup",
     "划词自动解释" to "Look up selected text automatically",
@@ -86,6 +154,9 @@ private val EN = mapOf(
     "截屏授权（双击框选用）" to "Screen capture", "模型 API Key" to "API Key", "去开启" to "Enable",
     "启动茉莉花浮窗" to "Start overlay", "停止茉莉花浮窗" to "Stop overlay",
 )
+
+/** Keep translated labels separate from stable stored values and user content. */
+fun bi(zh: String, en: String): String = if (AppLanguage == "en") en else zh
 
 fun tr(zh: String): String = if (AppLanguage == "en") EN[zh] ?: zh else zh
 

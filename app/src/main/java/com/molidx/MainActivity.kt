@@ -68,6 +68,7 @@ import com.molidx.ui.appTypography
 import com.molidx.ui.JasmineGreen
 import com.molidx.ui.JasmineMint
 import com.molidx.ui.applyUiTheme
+import com.molidx.ui.bi
 import com.molidx.ui.fontFamilyFor
 import com.molidx.ui.rememberBackgroundImage
 import com.molidx.ui.tr
@@ -114,7 +115,12 @@ class MainActivity : ComponentActivity() {
                     is AppBus.Event.OcrTerms -> {
                         ocrTerms.clear()
                         ocrTerms.addAll(event.terms)
-                        Toast.makeText(this@MainActivity, "识别到 ${event.terms.size} 个词，点下方词条解释", Toast.LENGTH_SHORT).show()
+                        val count = event.terms.size
+                        Toast.makeText(
+                            this@MainActivity,
+                            bi("识别到 $count 个词，点下方词条解释", "Terms found: $count. Tap a term for an explanation."),
+                            Toast.LENGTH_SHORT,
+                        ).show()
                     }
                     else -> Unit
                 }
@@ -179,7 +185,7 @@ class MainActivity : ComponentActivity() {
                                         .background(JasmineMint.copy(alpha = if (bgImage != null) 0.84f else 1f))
                                         .padding(horizontal = 18.dp, vertical = 12.dp),
                                 ) {
-                                    Text(if (curSettings.language == "en") "molidx · Jasmine" else "molidx · 茉莉花",
+                                    Text(bi("molidx · 茉莉花", "molidx · Jasmine"),
                                         color = JasmineGreen, fontWeight = FontWeight.SemiBold,
                                         style = MaterialTheme.typography.titleLarge)
                                     Text(tr("桌宠陪聊 · 浮窗查词解题 · 全在浮窗内"), color = Color(0xFF5B776A),
@@ -222,7 +228,11 @@ class MainActivity : ComponentActivity() {
                                         onQuery = { term -> bus.emit(AppBus.Event.ExplainRequest(term, null)) },
                                         onShare = { c -> shareCard(c) },
                                     )
-                                    1 -> ChatHistoryScreen(chatStore = container.chats, scope = lifecycleScope)
+                                    1 -> ChatHistoryScreen(
+                                        chatStore = container.chats,
+                                        settingsStore = container.settings,
+                                        scope = lifecycleScope,
+                                    )
                                     2 -> PersonaScreen(
                                         personaStore = container.personas,
                                         activePersonaId = curSettings.activePersonaId,
@@ -237,7 +247,7 @@ class MainActivity : ComponentActivity() {
                                         )
                                         if (due.isNotEmpty()) {
                                             Text(
-                                                tr("复习计划") + " (${due.size})",
+                                                bi("复习计划", "Review schedule") + " (${due.size})",
                                                 color = JasmineGreen,
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 18.sp,
@@ -250,7 +260,6 @@ class MainActivity : ComponentActivity() {
                                     4 -> SettingsScreen(
                                         settingsStore = container.settings,
                                         skinLibraryStore = container.skins,
-                                        onApiKeyChange = { key -> container.settings.setApiKey(key) },
                                         onOpenSystemSettings = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
                                     )
                                 }
@@ -307,13 +316,20 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun shareCard(card: Card) {
-        val text = "${card.term}（${card.termEn}）\n\n【大白话】${card.plain}\n【严谨定义】${card.rigorous}" +
-            if (card.example.isNotBlank()) "\n【举个栗子】${card.example}" else ""
+        val text = buildString {
+            append(card.term)
+            if (card.termEn.isNotBlank()) append(bi("（${card.termEn}）", " (${card.termEn})"))
+            append("\n\n").append(bi("【大白话】", "In plain terms: ")).append(card.plain)
+            append("\n").append(bi("【严谨定义】", "Formal definition: ")).append(card.rigorous)
+            if (card.example.isNotBlank()) {
+                append("\n").append(bi("【举个栗子】", "Example: ")).append(card.example)
+            }
+        }
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, text)
         }
-        startActivity(Intent.createChooser(intent, "分享释义卡"))
+        startActivity(Intent.createChooser(intent, bi("分享释义卡", "Share card")))
     }
 }
 
@@ -341,12 +357,18 @@ private fun ExplainTab(
             onShare = onShare,
         )
     } else {
-        Text("单点茉莉花 → 幼女桌宠陪聊；双击茉莉花 → 框选后弹「查词 / 解题」水滴，全部在浮窗内完成。也可在下方试一个词：",
-            fontSize = 14.sp, color = Color(0xFF5B776A))
+        Text(
+            bi(
+                "单点茉莉花 → 幼女桌宠陪聊；双击茉莉花 → 框选后弹「查词 / 解题」水滴，全部在浮窗内完成。也可在下方试一个词：",
+                "Tap Jasmine to chat. Double-tap and select an area to look up a word or solve a problem in the overlay. You can also tap a term below.",
+            ),
+            fontSize = 14.sp, color = Color(0xFF5B776A),
+        )
     }
     if (ocrTerms.isNotEmpty()) {
         Spacer(Modifier.height(12.dp))
-        Text("截屏识别结果（点词解释）：", color = JasmineGreen, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+        Text(bi("截屏识别结果（点词解释）：", "Terms in the screenshot (tap to explain):"),
+            color = JasmineGreen, fontWeight = FontWeight.Bold)
         FlowRow(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
             ocrTerms.forEach { term ->
                 androidx.compose.material3.AssistChip(onClick = { onQuery(term) }, label = { Text(term) })
